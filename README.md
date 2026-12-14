@@ -12,6 +12,8 @@ This repository supports three distinct integrations:
 
 `skills/ticket-manager/` is the single source of truth for the Claude skill. Edit it there, then run `npm run sync:skills` to refresh the Claude Code copy. `npm test` fails if the two drift apart.
 
+The Copilot extension enforces the same gates as the Claude skill (exact human approval, test PR before implementation, merge checks, production-deploy confirmation, auto-detected tests and deploy setup). Its logic lives in `.github/extensions/ticket-manager-automation/lib.mjs`, and `npm test` runs unit tests plus parity checks against `SKILL.md` and `manifest.json`. It uses `git` and `gh` for PR steps because Copilot cannot run gstack's Claude skills.
+
 The Claude packages are not GitHub Copilot extensions. `.github/extensions/.mjs` is a GitHub Copilot extension and is not an Agent Skill.
 
 ## GitHub Copilot daily agent setup
@@ -33,9 +35,9 @@ To run this as a daily Copilot automation in GitHub:
 5. Set repository configuration in the automation or environment:
    - `TICKET_MANAGER_REPO=owner/repo`
    - `TICKET_MANAGER_QUERY=is:open label:ready-to-plan`
-   - `TICKET_MANAGER_E2E_CMD=npm run test:e2e`
+   - `TICKET_MANAGER_E2E_CMD=npm run test:e2e` (optional; auto-detected if unset)
    - `TICKET_MANAGER_E2E_ENV=dev`
-   - `DEPLOYMENT_CONFIG_PATH=config/deployment.yaml`
+   - `DEPLOYMENT_CONFIG_PATH=config/deployment.yaml` (optional; auto-detected if unset)
 
 For full end-to-end flow, keep PR creation and deployment as separate automations triggered by explicit approval/merge states; do not combine all stages into one blind daily run.
 

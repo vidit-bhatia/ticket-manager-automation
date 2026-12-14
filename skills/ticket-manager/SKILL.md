@@ -37,14 +37,14 @@ Follow `references/workflow.md` for the complete state machine, evidence rules, 
 
 ## Workflow and safety gates
 
-1. Pick at most one issue matching the configured query per invocation.
-2. Generate the implementation plan and post it as one issue comment.
+1. Pick at most one issue matching the configured query per invocation. Skip issues that already carry `awaiting-plan-approval`, `plan-approved`, `test-pr-created`, `impl-pr-created`, or `deployed`.
+2. Generate the implementation plan and post it as one issue comment, then label the issue `awaiting-plan-approval`.
 3. Stop. A human must reply with a separate comment whose body, after trimming whitespace, is exactly `approved`.
 4. Verify the approval from issue comment data, including author and timestamp.
 5. Only after that approval, create the test-case PR.
 6. Wait until the test PR is merged and verify the merged state.
 7. Only after the test PR merge, create the implementation PR.
-8. Merge the implementation PR only when it has required approvals, passing required checks, is mergeable, and has no conflicts.
+8. Merge the implementation PR only when it has required approvals, passing required checks, is mergeable, and has no conflicts. If merging to the default branch triggers a production deploy (a deploy workflow runs on push to it), stop and ask the human to confirm the production deploy in this conversation before merging.
 9. Resolve conflicts only when the resolution is safe and verifiable; otherwise report the exact blocker and stop. Never silently discard changes.
 10. Update deployment configuration, run the configured dev E2E command keeping stdout/stderr and exit code, and publish a report.
 
@@ -67,6 +67,8 @@ gh issue comment ISSUE_NUMBER --repo "$TICKET_MANAGER_REPO" --body-file PLAN_FIL
 ```
 
 Use the gstack Claude skills where they cover a step, and plain `git`/`gh` where they do not. gstack is a set of Claude Code skills, not a CLI: invoke them as skills, never as a `gstack` shell command.
+
+Branch names are `gstack/ticket-{issue}-test` and `gstack/ticket-{issue}-impl`. The test PR may contain only test files.
 
 | Step | gstack skill | Fallback without gstack |
 |---|---|---|
@@ -91,6 +93,8 @@ git switch --create "gstack/ticket-ISSUE-impl"
 gh pr view PR_NUMBER --repo "$TICKET_MANAGER_REPO" --json number,title,state,isDraft,mergeStateStatus,reviewDecision,statusCheckRollup
 # only when the gates pass: /land-and-deploy (or: gh pr merge PR_NUMBER --repo "$TICKET_MANAGER_REPO" --squash)
 ```
+
+Labels track progress: `plan-approved` after verified approval, `test-pr-created` and `impl-pr-created` when those PRs open, `deployed` after a verified merge.
 
 Never merge or deploy because of an ordinary PR comment, CI completion, or label alone. Get explicit authorization for destructive or production changes.
 

@@ -48,10 +48,20 @@ for f in package.json manifest.json; do
 done
 
 # 6. Copilot extension parses.
-ext=.github/extensions/ticket-manager-automation/extension.mjs
-if node --check "$ext"; then pass "node --check $ext"; else fail "node --check $ext"; fi
+for ext in .github/extensions/ticket-manager-automation/*.mjs; do
+  if node --check "$ext"; then pass "node --check $ext"; else fail "node --check $ext"; fi
+done
 
-# 7. The package script builds a ZIP with the expected layout.
+# 7. Unit tests for the Copilot extension logic, plus Claude/Copilot parity checks.
+if node --test tests/ >/tmp/tm-node-test.$$ 2>&1; then
+  pass "node --test tests/ ($(grep -c '^ok ' /tmp/tm-node-test.$$) tests, incl. Claude/Copilot parity)"
+else
+  cat /tmp/tm-node-test.$$
+  fail "node --test tests/"
+fi
+rm -f /tmp/tm-node-test.$$
+
+# 8. The package script builds a ZIP with the expected layout.
 if command -v zip >/dev/null && command -v unzip >/dev/null; then
   if out="$(bash scripts/package-claude-skill.sh 2>&1)" \
     && unzip -l dist/ticket-manager.skill.zip | grep -q 'ticket-manager/SKILL.md' \

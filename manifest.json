@@ -2,7 +2,7 @@
   "name": "ticket-manager-skill",
   "version": "1.0.0",
   "displayName": "Ticket Manager Automation",
-  "description": "GitHub Copilot automation manifest for ticket management; not a Claude Desktop or Claude Code skill package",
+  "description": "GitHub Copilot extension for the ticket-manager workflow. Same gates as the Claude skill in skills/ticket-manager; uses git and gh for PR steps.",
   "author": "Vidit Bhatia",
   "license": "MIT",
   "copilot": {
@@ -16,28 +16,43 @@
   "commands": {
     "pick_ticket": {
       "title": "Pick Next Ticket",
-      "description": "Pick the next ticket from backlog for planning",
-      "usage": "pick_ticket --repo owner/repo [--filter query]"
+      "description": "Pick one ready ticket that is not already in progress",
+      "usage": "pick-ticket --repo owner/repo [--filter query]"
     },
-    "generate_plan": {
-      "title": "Generate Implementation Plan",
-      "description": "Generate a comprehensive plan for a ticket",
-      "usage": "generate_plan --issue <number> --repo owner/repo"
+    "get_ticket_context": {
+      "title": "Get Ticket Context",
+      "description": "Fetch the issue and auto-detect its test command and deploy setup",
+      "usage": "get-ticket-context --issue <number> --workdir <checkout>"
     },
-    "create_prs": {
-      "title": "Create Test & Implementation PRs",
-      "description": "Create test PR and implementation PR when plan is approved",
-      "usage": "create_prs --issue <number> --repo owner/repo"
+    "post_plan": {
+      "title": "Post Plan",
+      "description": "Post the written plan and wait for a separate human 'approved' comment",
+      "usage": "post-plan --issue <number> --plan <markdown>"
     },
-    "deploy": {
+    "check_approval": {
+      "title": "Check Approval",
+      "description": "Verify a human commented exactly 'approved' after the latest plan",
+      "usage": "check-approval --issue <number>"
+    },
+    "create_test_pr": {
+      "title": "Create Test PR",
+      "description": "Open the test-only PR after approval",
+      "usage": "create-test-pr --issue <number> --workdir <checkout>"
+    },
+    "create_impl_pr": {
+      "title": "Create Implementation PR",
+      "description": "Open the implementation PR after the test PR is merged",
+      "usage": "create-impl-pr --issue <number> --workdir <checkout>"
+    },
+    "merge_and_deploy": {
       "title": "Merge & Deploy",
-      "description": "Merge implementation PR and run E2E tests",
-      "usage": "deploy --pr <number> --repo owner/repo [--env dev]"
+      "description": "Merge only when all gates pass; requires human confirmation if merge deploys to production",
+      "usage": "merge-and-deploy --pr <number> --workdir <checkout> [--confirmProductionDeploy]"
     },
     "status": {
       "title": "Get Status",
-      "description": "Get automation status for repository or ticket",
-      "usage": "status --repo owner/repo [--issue <number>]"
+      "description": "Workflow status for the repo or one ticket",
+      "usage": "get-status --repo owner/repo [--issue <number>]"
     }
   },
   "configuration": {
@@ -55,8 +70,8 @@
     },
     "e2eTestCommand": {
       "type": "string",
-      "description": "Command to run E2E tests",
-      "default": "npm run test:e2e",
+      "description": "E2E command. Optional: auto-detected from package.json scripts, Makefile and CI when unset.",
+      "default": "",
       "required": false
     },
     "e2eEnvironment": {
@@ -72,26 +87,22 @@
     },
     "deploymentConfigPath": {
       "type": "string",
-      "description": "Path to deployment configuration file",
-      "default": "config/deployment.yaml",
+      "description": "Deployment config file. Optional: auto-detected from deploy workflows and common config files when unset.",
+      "default": "",
       "required": false
     }
   },
   "labels": {
     "ready-to-plan": "Pick this ticket",
-    "awaiting-plan-approval": "Plan waiting for approval",
-    "plan-approved": "Plan was approved",
-    "test-pr-created": "Test PR exists",
-    "impl-pr-created": "Implementation PR exists",
-    "implementation-in-progress": "Implementation in progress",
-    "e2e-testing": "Running E2E tests",
-    "deployed": "Deployed to environment",
-    "e2e-tested": "E2E tests completed"
+    "awaiting-plan-approval": "Plan posted, waiting for a human 'approved' comment",
+    "plan-approved": "Approval verified",
+    "test-pr-created": "Test PR open",
+    "impl-pr-created": "Implementation PR open",
+    "deployed": "Implementation merged; deploy triggered or skipped"
   },
   "branches": {
     "test": "gstack/ticket-{number}-test",
-    "implementation": "gstack/ticket-{number}-impl",
-    "deployment": "gstack/ticket-{number}-deploy"
+    "implementation": "gstack/ticket-{number}-impl"
   },
   "workflows": {
     "daily_planning": {
@@ -102,61 +113,74 @@
     },
     "approval_trigger": {
       "trigger": "issue_comment",
-      "pattern": "approved",
-      "action": "create_test_pr + create_impl_pr",
-      "description": "Create PRs when plan is approved"
+      "pattern": "^approved$ (separate human comment, exact match)",
+      "action": "check_approval + create_test_pr",
+      "description": "Create the test PR only after exact human approval"
     },
     "deployment": {
       "trigger": "pr_ready",
-      "action": "merge_pr + run_e2e + generate_report",
-      "description": "Merge and deploy when implementation PR is ready"
+      "action": "merge_and_deploy (blocked until gates pass and production deploy is confirmed)",
+      "description": "Merge, run detected tests, post report"
+    },
+    "test_pr_merged": {
+      "trigger": "pull_request_closed (merged, gstack/ticket-N-test)",
+      "action": "create_impl_pr",
+      "description": "Open the implementation PR only after the test PR is merged"
     }
   },
   "tools": [
     {
-      "name": "ticket_pick_next",
-      "description": "Pick next ticket from backlog"
+      "name": "pick-ticket",
+      "description": "Pick one ready ticket that is not already in progress"
     },
     {
-      "name": "ticket_generate_plan",
-      "description": "Generate implementation plan"
+      "name": "get-ticket-context",
+      "description": "Fetch the issue and auto-detect its test command and deploy setup"
     },
     {
-      "name": "ticket_create_test_pr",
-      "description": "Create test PR"
+      "name": "post-plan",
+      "description": "Post the written plan and wait for a separate human 'approved' comment"
     },
     {
-      "name": "ticket_create_impl_pr",
-      "description": "Create implementation PR"
+      "name": "check-approval",
+      "description": "Verify a human commented exactly 'approved' after the latest plan"
     },
     {
-      "name": "ticket_merge_deploy",
-      "description": "Merge and deploy with E2E tests"
+      "name": "create-test-pr",
+      "description": "Open the test-only PR after approval"
     },
     {
-      "name": "ticket_get_status",
-      "description": "Get automation status"
+      "name": "create-impl-pr",
+      "description": "Open the implementation PR after the test PR is merged"
+    },
+    {
+      "name": "merge-and-deploy",
+      "description": "Merge only when all gates pass; requires human confirmation if merge deploys to production"
+    },
+    {
+      "name": "get-status",
+      "description": "Workflow status for the repo or one ticket"
     }
   ],
   "examples": [
     {
-      "command": "pick_ticket --repo OWNER/REPO",
+      "command": "pick-ticket --repo OWNER/REPO",
       "description": "Pick next ticket"
     },
     {
-      "command": "generate_plan --issue 42 --repo OWNER/REPO",
+      "command": "get-ticket-context --issue 42 --repo OWNER/REPO",
       "description": "Generate plan for issue #42"
     },
     {
-      "command": "create_prs --issue 42 --repo OWNER/REPO",
+      "command": "create-test-pr --issue 42 --repo OWNER/REPO",
       "description": "Create test and implementation PRs"
     },
     {
-      "command": "deploy --pr 45 --repo OWNER/REPO --env dev",
+      "command": "merge-and-deploy --pr 45 --repo OWNER/REPO --env dev",
       "description": "Deploy PR #45 to dev environment"
     },
     {
-      "command": "status --repo OWNER/REPO --issue 42",
+      "command": "get-status --repo OWNER/REPO --issue 42",
       "description": "Get status for ticket #42"
     }
   ],
@@ -177,7 +201,7 @@
     ],
     "cli": [
       "gh",
-      "gstack"
+      "git"
     ]
   }
 }
