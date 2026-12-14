@@ -7,8 +7,10 @@ This repository supports three distinct integrations:
 | Integration | Location | GitHub access |
 |---|---|---|
 | Claude Desktop | `skills/ticket-manager/SKILL.md` | Connector/MCP or code execution must be enabled separately |
-| Claude Code | `.claude/skills/ticket-manager/SKILL.md` | Local authenticated `gh`, `git`, and gstack |
+| Claude Code | `.claude/skills/ticket-manager/SKILL.md` (synced copy) | Local authenticated `gh`, `git`, and gstack |
 | GitHub Copilot automation | `.github/extensions/ticket-manager-automation/extension.mjs` | GitHub Copilot extension environment |
+
+`skills/ticket-manager/` is the single source of truth for the Claude skill. Edit it there, then run `npm run sync:skills` to refresh the Claude Code copy. `npm test` fails if the two drift apart.
 
 The Claude packages are not GitHub Copilot extensions. `.github/extensions/.mjs` is a GitHub Copilot extension and is not an Agent Skill.
 
@@ -75,7 +77,7 @@ Claude Desktop operations depend on connector, MCP, or code-execution availabili
 ## Claude Code install
 
 1. Clone or open this repository.
-2. Copy or maintain the project skill at `.claude/skills/ticket-manager/SKILL.md`.
+2. The project skill at `.claude/skills/ticket-manager/` is generated from `skills/ticket-manager/` by `npm run sync:skills`. Do not edit it directly.
 3. Authenticate local tools:
 
    ```bash

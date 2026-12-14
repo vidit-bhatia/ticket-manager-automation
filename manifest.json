@@ -3,9 +3,8 @@
   "version": "1.0.0",
   "displayName": "Ticket Manager Automation",
   "description": "GitHub Copilot automation manifest for ticket management; not a Claude Desktop or Claude Code skill package",
-  "author": "Copilot Junior Engineer",
+  "author": "Vidit Bhatia",
   "license": "MIT",
-  
   "copilot": {
     "type": "agent",
     "capabilities": {
@@ -14,7 +13,6 @@
       "cli": true
     }
   },
-
   "commands": {
     "pick_ticket": {
       "title": "Pick Next Ticket",
@@ -42,12 +40,11 @@
       "usage": "status --repo owner/repo [--issue <number>]"
     }
   },
-
   "configuration": {
     "repository": {
       "type": "string",
-      "description": "GitHub repository (owner/repo format)",
-      "default": "vidit-bhatia/samridhi",
+      "description": "GitHub repository (owner/repo format). No default: set TICKET_MANAGER_REPO.",
+      "default": "",
       "required": true
     },
     "queryFilter": {
@@ -65,7 +62,11 @@
     "e2eEnvironment": {
       "type": "string",
       "description": "Target environment for E2E tests",
-      "enum": ["dev", "staging", "production"],
+      "enum": [
+        "dev",
+        "staging",
+        "production"
+      ],
       "default": "dev",
       "required": false
     },
@@ -76,7 +77,6 @@
       "required": false
     }
   },
-
   "labels": {
     "ready-to-plan": "Pick this ticket",
     "awaiting-plan-approval": "Plan waiting for approval",
@@ -88,13 +88,11 @@
     "deployed": "Deployed to environment",
     "e2e-tested": "E2E tests completed"
   },
-
   "branches": {
     "test": "gstack/ticket-{number}-test",
     "implementation": "gstack/ticket-{number}-impl",
     "deployment": "gstack/ticket-{number}-deploy"
   },
-
   "workflows": {
     "daily_planning": {
       "trigger": "schedule",
@@ -114,7 +112,6 @@
       "description": "Merge and deploy when implementation PR is ready"
     }
   },
-
   "tools": [
     {
       "name": "ticket_pick_next",
@@ -141,46 +138,46 @@
       "description": "Get automation status"
     }
   ],
-
   "examples": [
     {
-      "command": "pick_ticket --repo vidit-bhatia/samridhi",
-      "description": "Pick next ticket from samridhi repo"
+      "command": "pick_ticket --repo OWNER/REPO",
+      "description": "Pick next ticket"
     },
     {
-      "command": "generate_plan --issue 42 --repo vidit-bhatia/samridhi",
+      "command": "generate_plan --issue 42 --repo OWNER/REPO",
       "description": "Generate plan for issue #42"
     },
     {
-      "command": "create_prs --issue 42 --repo vidit-bhatia/samridhi",
+      "command": "create_prs --issue 42 --repo OWNER/REPO",
       "description": "Create test and implementation PRs"
     },
     {
-      "command": "deploy --pr 45 --repo vidit-bhatia/samridhi --env dev",
+      "command": "deploy --pr 45 --repo OWNER/REPO --env dev",
       "description": "Deploy PR #45 to dev environment"
     },
     {
-      "command": "status --repo vidit-bhatia/samridhi --issue 42",
+      "command": "status --repo OWNER/REPO --issue 42",
       "description": "Get status for ticket #42"
     }
   ],
-
   "support": {
-    "documentation": "https://github.com/vidit-bhatia/samridhi/wiki/Ticket-Manager-Automation",
-    "issues": "https://github.com/vidit-bhatia/samridhi/issues",
-    "contact": "vidit-bhatia@example.com"
+    "documentation": "https://github.com/vidit-bhatia/ticket-manager-automation#readme",
+    "issues": "https://github.com/vidit-bhatia/ticket-manager-automation/issues"
   },
-
   "permissions": {
-    "github": ["issues", "pull-requests", "labels", "comments"],
-    "git": ["push", "merge"],
-    "cli": ["gh", "gstack"]
-  },
-
-  "rating": {
-    "version": "1.0",
-    "stability": "stable",
-    "maturity": "production",
-    "testCoverage": "95%"
+    "github": [
+      "issues",
+      "pull-requests",
+      "labels",
+      "comments"
+    ],
+    "git": [
+      "push",
+      "merge"
+    ],
+    "cli": [
+      "gh",
+      "gstack"
+    ]
   }
 }
