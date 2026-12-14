@@ -52,7 +52,7 @@ The workflow never auto-approves or creates PRs from a plan alone:
 7. Merge only an implementation PR with required approvals, passing checks, and no conflicts.
 8. Update deployment configuration, run the configured dev E2E command, and publish a report.
 
-Use gstack for planning and PR stack work. Never claim a merge, deployment, or passing test without verifiable command or API output. Resolve conflicts explicitly or report the blocker.
+Use the gstack Claude skills (`/ship`, `/review`, `/land-and-deploy`) for PR work, with `git`/`gh` as fallback. gstack is a set of Claude Code skills, not a CLI. Never claim a merge, deployment, or passing test without verifiable command or API output. Resolve conflicts explicitly or report the blocker.
 
 ## Claude Desktop install
 
@@ -83,7 +83,7 @@ Claude Desktop operations depend on connector, MCP, or code-execution availabili
    ```bash
    gh auth status
    git --version
-   gstack --version
+   ls ~/.claude/skills/ship ~/.claude/skills/land-and-deploy   # gstack Claude skills
    ```
 
 4. Configure environment variables:
@@ -91,9 +91,9 @@ Claude Desktop operations depend on connector, MCP, or code-execution availabili
    ```bash
    export TICKET_MANAGER_REPO="owner/repo"
    export TICKET_MANAGER_QUERY="is:open label:ready-to-plan"
-   export TICKET_MANAGER_E2E_CMD="npm run test:e2e"
+   export TICKET_MANAGER_E2E_CMD="npm run test:e2e"   # optional; auto-detected if unset
    export TICKET_MANAGER_E2E_ENV="dev"
-   export DEPLOYMENT_CONFIG_PATH="config/deployment.yaml"
+   export DEPLOYMENT_CONFIG_PATH="config/deployment.yaml"   # optional; auto-detected if unset
    ```
 
 5. Start Claude Code in the repository and ask:
