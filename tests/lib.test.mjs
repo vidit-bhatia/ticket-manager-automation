@@ -137,7 +137,7 @@ test("parity: leadership-work Claude and Copilot skills share stages and rules",
     assert.equal(section(copilot, h), section(claude, h), `section ${h} identical`);
   }
   assert.ok(prompt.includes(".github/skills/leadership-work/SKILL.md"), "prompt points at the Copilot skill");
-  assert.match(prompt, /^---\n[\s\S]*mode: agent[\s\S]*---/);
+  assert.match(prompt, /^---\n[\s\S]*agent: agent[\s\S]*---/);
 });
 
 test("parity: leadership-work Stage 0 project resolution matches on both platforms", () => {

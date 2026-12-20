@@ -1,5 +1,8 @@
 # Ticket Management Automation Skill - Configuration Guide
 
+> **Note:** The [README](../README.md) is the authoritative guide for installing, configuring and running both skills (ticket-manager and leadership-work). Where this page differs from it, follow the README.
+
+
 ## Quick Start
 
 ### Prerequisites

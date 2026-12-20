@@ -1,5 +1,8 @@
 # Daily Ticket Management Automation Skill
 
+> **Note:** The [README](../README.md) is the authoritative guide for installing, configuring and running both skills (ticket-manager and leadership-work). Where this page differs from it, follow the README.
+
+
 ## Overview
 A configurable GitHub Copilot Automation system that acts like a junior engineer, processing tickets through a 3-stage workflow: Planning → Testing → Implementation → Merge & Deploy.
 

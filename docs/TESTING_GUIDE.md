@@ -1,5 +1,8 @@
 # Testing Guide - Ticket Management Automation Skill
 
+> **Note:** The [README](../README.md) is the authoritative guide for installing, configuring and running both skills (ticket-manager and leadership-work). Where this page differs from it, follow the README.
+
+
 ## Pre-Flight Checks
 
 Before activating automations in production, run these validation tests:
@@ -30,11 +33,8 @@ You need:
 brew install gh  # or: gh --version (should be 2.0+)
 brew install git
 
-# Install gstack (for PR management)
-# Follow: https://github.com/stack-auth/gstack
-
-# Verify gstack
-gstack --version
+# Optional: gstack Claude skills for PR steps (they are Claude Code skills, not a CLI)
+ls ~/.claude/skills/ship ~/.claude/skills/land-and-deploy
 ```
 
 ---
