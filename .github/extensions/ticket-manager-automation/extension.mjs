@@ -1,462 +1,286 @@
-// Extension: ticket-manager-automation
-// Automates GitHub ticket management through 3 stages: planning, PR creation, and deployment with E2E testing. Integrates with gstack for PR management.
+// Extension: ticket-manager-automation (GitHub Copilot)
+// Same workflow and gates as the Claude skill in skills/ticket-manager/SKILL.md:
+// pick one ticket -> post plan -> separate human "approved" comment -> test PR -> test PR merged
+// -> implementation PR -> merge only when gates pass (and the human confirms a production deploy)
+// -> run detected tests -> report. Copilot cannot run gstack's Claude skills, so PR steps use git and gh.
+// All logic that can be tested without GitHub lives in ./lib.mjs.
 
 import { joinSession } from "@github/copilot-sdk/extension";
-import { exec } from "child_process";
-import { promisify } from "util";
+import {
+  LABELS, PLAN_MARKER, APPROVAL_TEXT,
+  branchName, run, ghJson, resolveConfig, selectTicket, findApproval, evaluateMergeGates, detectSetup,
+} from "./lib.mjs";
 
-const execAsync = promisify(exec);
+const TEST_FILE_PATTERN = /(^|\/)(tests?|__tests__|spec|e2e|cypress|playwright)\/|\.(test|spec|e2e)\.[cm]?[jt]sx?$/i;
 
-// Helper: Run shell commands
-async function runCommand(command) {
-    try {
-        const { stdout, stderr } = await execAsync(command);
-        return { success: true, output: stdout, error: stderr };
-    } catch (error) {
-        return { success: false, error: error.message };
-    }
+function fail(error, extra = {}) {
+  return { success: false, error, ...extra };
 }
 
-// Helper: Get GitHub CLI config
-async function getGHConfig() {
-    const config = {
-        repo: process.env.TICKET_MANAGER_REPO || "",
-        queryFilter: process.env.TICKET_MANAGER_QUERY || "is:open label:ready-to-plan",
-        e2eCommand: process.env.TICKET_MANAGER_E2E_CMD || "npm run test:e2e",
-        e2eEnv: process.env.TICKET_MANAGER_E2E_ENV || "dev",
-    };
-    return config;
+async function addLabel(repo, issue, label) {
+  const r = await run("gh", ["issue", "edit", String(issue), "--repo", repo, "--add-label", label]);
+  return r.ok ? null : `Could not add label "${label}" (create it in the repo if missing): ${r.stderr.trim()}`;
 }
 
-// Tool 1: Pick next ticket from backlog
+async function removeLabel(repo, issue, label) {
+  await run("gh", ["issue", "edit", String(issue), "--repo", repo, "--remove-label", label]);
+}
+
+async function issueComments(repo, issue) {
+  return ghJson(["api", "--paginate", `repos/${repo}/issues/${issue}/comments?per_page=100`]).then((x) => x || []);
+}
+
+async function defaultBranch(repo) {
+  const r = await ghJson(["repo", "view", repo, "--json", "defaultBranchRef"]);
+  return r.defaultBranchRef.name;
+}
+
+async function findPrForBranch(repo, head, state = "all") {
+  const prs = await ghJson(["pr", "list", "--repo", repo, "--head", head, "--state", state, "--json", "number,url,state,mergedAt,mergeCommit"]);
+  return prs[0] || null;
+}
+
+async function requireApproval(repo, issue) {
+  const result = findApproval(await issueComments(repo, issue));
+  return result;
+}
+
+// Verify the local checkout is on the expected branch and return its changed files vs the base.
+async function inspectBranch(workdir, expected, base) {
+  const head = await run("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: workdir });
+  if (!head.ok) return { error: `Not a git checkout: ${workdir}` };
+  if (head.stdout.trim() !== expected) return { error: `Checkout is on "${head.stdout.trim()}", expected "${expected}". Create it with: git switch --create ${expected}` };
+  const dirty = await run("git", ["status", "--porcelain"], { cwd: workdir });
+  if (dirty.stdout.trim()) return { error: "Uncommitted changes in the checkout. Commit them first." };
+  await run("git", ["fetch", "origin", base], { cwd: workdir });
+  const diff = await run("git", ["diff", "--name-only", `origin/${base}...HEAD`], { cwd: workdir });
+  if (!diff.ok) return { error: `git diff failed: ${diff.stderr.trim()}` };
+  const files = diff.stdout.split("\n").filter(Boolean);
+  if (!files.length) return { error: `No commits on ${expected} ahead of origin/${base}.` };
+  return { files };
+}
+
+async function pushAndOpenPr({ repo, workdir, branch, base, title, body }) {
+  const existing = await findPrForBranch(repo, branch, "open");
+  const push = await run("git", ["push", "-u", "origin", branch], { cwd: workdir });
+  if (!push.ok) return fail(`git push failed: ${push.stderr.trim()}`);
+  if (existing) return { success: true, pr: existing, reused: true };
+  const create = await run("gh", ["pr", "create", "--repo", repo, "--base", base, "--head", branch, "--title", title, "--body", body], { cwd: workdir });
+  if (!create.ok) return fail(`gh pr create failed: ${create.stderr.trim()}`);
+  const pr = await findPrForBranch(repo, branch, "open");
+  return { success: true, pr };
+}
+
+// ---------- tools ----------
+
 async function pickTicket(args) {
-    const config = await getGHConfig();
-    const repo = args.repo || config.repo;
-    const filter = args.filter || config.queryFilter;
-    
-    if (!repo) return { success: false, error: "Repository not configured" };
-    
-    const result = await runCommand(
-        `gh issue list --repo "${repo}" --search "${filter}" --limit 1 --json number,title,labels`
-    );
-    
-    if (!result.success) return result;
-    
-    try {
-        const issues = JSON.parse(result.output);
-        if (issues.length === 0) {
-            return { success: true, ticket: null, message: "No tickets ready for planning" };
-        }
-        
-        const ticket = issues[0];
-        
-        // Add label: awaiting-plan-approval (placeholder, will be updated after plan)
-        await runCommand(
-            `gh issue edit ${ticket.number} --repo "${repo}" --add-label "picked-for-planning"`
-        );
-        
-        return {
-            success: true,
-            ticket: {
-                number: ticket.number,
-                title: ticket.title,
-                labels: ticket.labels,
-            },
-            message: `Picked ticket #${ticket.number}: ${ticket.title}`,
-        };
-    } catch (e) {
-        return { success: false, error: `Failed to parse response: ${e.message}` };
-    }
+  try {
+    const cfg = resolveConfig(args);
+    const issues = await ghJson(["issue", "list", "--repo", cfg.repo, "--search", cfg.query, "--limit", "20", "--json", "number,title,url,labels"]);
+    const ticket = selectTicket(issues);
+    if (!ticket) return { success: true, ticket: null, message: `No ticket matching "${cfg.query}" that is not already in progress.` };
+    return { success: true, ticket, message: `Picked #${ticket.number}: ${ticket.title}. Next: get-ticket-context, write the plan, then post-plan. Pick only this one ticket.` };
+  } catch (e) { return fail(e.message); }
 }
 
-// Tool 2: Generate implementation plan
-async function generatePlan(args) {
-    const config = await getGHConfig();
-    const repo = args.repo || config.repo;
-    const issueNumber = args.issue;
-    
-    if (!repo || !issueNumber) {
-        return { success: false, error: "Repository and issue number required" };
-    }
-    
-    // Get issue details
-    const issueResult = await runCommand(
-        `gh issue view ${issueNumber} --repo "${repo}" --json title,body,labels`
-    );
-    
-    if (!issueResult.success) return issueResult;
-    
-    try {
-        const issue = JSON.parse(issueResult.output);
-        
-        // Create comprehensive plan (in real scenario, this would use Claude API or similar)
-        const plan = `# Implementation Plan for Issue #${issueNumber}
-
-## Overview
-**Title**: ${issue.title}
-
-## Requirements Analysis
-- Review ticket description and acceptance criteria
-- Identify dependencies and blockers
-- Determine scope and effort estimation
-
-## Implementation Approach
-1. **Architecture**: Design the solution structure
-2. **Testing Strategy**: Unit tests, integration tests, E2E scenarios
-3. **Deployment**: Configuration updates needed
-4. **Rollback Plan**: How to revert if needed
-
-## Test Cases
-- [ ] Happy path testing
-- [ ] Edge case coverage
-- [ ] Error handling validation
-- [ ] Performance benchmarks
-
-## Deployment Checklist
-- [ ] Update deployment configuration
-- [ ] Database migrations (if needed)
-- [ ] Environment variables configured
-- [ ] Monitoring/logging set up
-- [ ] Rollback procedure documented
-
-## Effort Estimation
-- Implementation: TBD
-- Testing: TBD
-- Deployment: TBD
-- Total: TBD days
-
----
-
-**Status**: 🔄 Awaiting approval
-
-Please review and comment "approved" when ready to proceed with implementation.`;
-        
-        // Post plan as comment
-        const commentResult = await runCommand(
-            `gh issue comment ${issueNumber} --repo "${repo}" --body ${JSON.stringify(plan)}`
-        );
-        
-        if (!commentResult.success) return commentResult;
-        
-        // Update label
-        await runCommand(
-            `gh issue edit ${issueNumber} --repo "${repo}" --remove-label "picked-for-planning" --add-label "awaiting-plan-approval"`
-        );
-        
-        return {
-            success: true,
-            plan: plan,
-            message: `Plan generated for #${issueNumber} and posted for approval`,
-        };
-    } catch (e) {
-        return { success: false, error: `Failed to generate plan: ${e.message}` };
-    }
-}
-
-// Tool 3: Create test PR
-async function createTestPR(args) {
-    const config = await getGHConfig();
-    const repo = args.repo || config.repo;
-    const issueNumber = args.issue;
-    
-    if (!repo || !issueNumber) {
-        return { success: false, error: "Repository and issue number required" };
-    }
-    
-    const branchName = `gstack/ticket-${issueNumber}-test`;
-    
-    // Create branch and test file
-    const commands = [
-        `git -C /tmp clone https://github.com/${repo}.git ticket-${issueNumber}`,
-        `cd /tmp/ticket-${issueNumber} && git checkout -b ${branchName}`,
-        `echo '// Test cases for ticket #${issueNumber}\\n// TODO: Add comprehensive tests' > tests/ticket-${issueNumber}.test.ts`,
-        `cd /tmp/ticket-${issueNumber} && git add tests/ticket-${issueNumber}.test.ts`,
-        `cd /tmp/ticket-${issueNumber} && git commit -m "test: Add test cases for ticket #${issueNumber}"`,
-        `cd /tmp/ticket-${issueNumber} && gstack push --create-pr`,
-    ];
-    
-    let prNumber = null;
-    for (const cmd of commands) {
-        const result = await runCommand(cmd);
-        if (!result.success && !cmd.includes("gstack")) {
-            // Don't fail on gstack if it's not installed, we'll create PR manually
-            continue;
-        }
-    }
-    
-    // Extract PR number from gh output or return expected info
+async function getTicketContext(args) {
+  try {
+    const cfg = resolveConfig(args);
+    const issue = await ghJson(["issue", "view", String(args.issue), "--repo", cfg.repo, "--json", "number,title,url,body,labels,assignees,comments"]);
+    const base = await defaultBranch(cfg.repo);
+    const setup = args.workdir ? detectSetup(args.workdir, cfg, base) : null;
     return {
-        success: true,
-        message: `Test PR created for #${issueNumber} on branch ${branchName}`,
-        branch: branchName,
-        prNumber: prNumber || "auto-detect",
+      success: true,
+      issue,
+      defaultBranch: base,
+      detectedSetup: setup,
+      instructions: [
+        "Write one implementation plan covering: objective, scope, files likely to change, implementation steps, test cases, deploy config changes, risks, rollback, and the verification evidence you will collect.",
+        "Say which test command and deploy setup were detected and why (detectedSetup). If none, say deploy will be skipped.",
+        "Post it with post-plan. Then stop: do not create PRs until check-approval passes.",
+      ],
+      ...(setup ? {} : { note: "Pass workdir (a local checkout of the repo) to auto-detect the test command and deploy setup." }),
     };
+  } catch (e) { return fail(e.message); }
 }
 
-// Tool 4: Create implementation PR
-async function createImplPR(args) {
-    const config = await getGHConfig();
-    const repo = args.repo || config.repo;
-    const issueNumber = args.issue;
-    
-    if (!repo || !issueNumber) {
-        return { success: false, error: "Repository and issue number required" };
+async function postPlan(args) {
+  try {
+    const cfg = resolveConfig(args);
+    const plan = String(args.plan || "").trim();
+    if (plan.length < 200) return fail("Plan is too short. Write a real plan (see get-ticket-context instructions).");
+    for (const word of ["test", "rollback"]) {
+      if (!plan.toLowerCase().includes(word)) return fail(`Plan must include a ${word} section.`);
     }
-    
-    const branchName = `gstack/ticket-${issueNumber}-impl`;
-    
-    return {
-        success: true,
-        message: `Implementation PR setup for #${issueNumber} on branch ${branchName}`,
-        branch: branchName,
-        prNumber: "auto-detect",
-        nextSteps: [
-            "Implement the feature according to plan",
-            "Update deployment configuration",
-            "Add or modify database migrations",
-            "Update environment variables",
-            "Push to branch and create PR with gstack",
-        ],
-    };
+    if (/^\s*approved\s*$/im.test(plan)) return fail(`The plan must not contain a line that says "${APPROVAL_TEXT}".`);
+    const body = `${PLAN_MARKER}\n${plan}\n\n---\nTo approve, reply with a separate comment whose entire text is \`${APPROVAL_TEXT}\`.`;
+    const r = await run("gh", ["issue", "comment", String(args.issue), "--repo", cfg.repo, "--body", body]);
+    if (!r.ok) return fail(`gh issue comment failed: ${r.stderr.trim()}`);
+    const warning = await addLabel(cfg.repo, args.issue, LABELS.awaiting);
+    return { success: true, commentUrl: r.stdout.trim(), warning, message: "Plan posted. Stop here until a human comments exactly \"approved\"." };
+  } catch (e) { return fail(e.message); }
 }
 
-// Tool 5: Merge and deploy
-async function mergeDeploy(args) {
-    const config = await getGHConfig();
-    const repo = args.repo || config.repo;
-    const prNumber = args.pr;
-    const env = args.env || config.e2eEnv;
-    
-    if (!repo || !prNumber) {
-        return { success: false, error: "Repository and PR number required" };
-    }
-    
-    // Merge PR
-    const mergeResult = await runCommand(
-        `gh pr merge ${prNumber} --repo "${repo}" --squash --delete-branch`
-    );
-    
-    if (!mergeResult.success) {
-        return { success: false, error: `Failed to merge PR: ${mergeResult.error}` };
-    }
-    
-    // Run E2E tests
-    const e2eResult = await runCommand(config.e2eCommand);
-    
-    const e2eStatus = e2eResult.success ? "✅ PASSED" : "❌ FAILED";
-    
-    // Generate report
-    const report = `# Deployment Report for PR #${prNumber}
-
-## Merge Status
-✅ PR merged successfully
-
-## E2E Test Results
-${e2eStatus}
-
-Environment: ${env}
-Command: ${config.e2eCommand}
-
-${e2eResult.output || e2eResult.error}
-
-## Deployment Checklist
-- [x] PR merged to main
-- [x] E2E tests executed
-- [ ] Deployed to production (manual step)
-- [ ] Monitored for errors
-- [ ] Success metrics verified
-
----
-Generated: ${new Date().toISOString()}`;
-    
-    return {
-        success: true,
-        message: `PR #${prNumber} merged and E2E tests completed`,
-        mergeStatus: "success",
-        e2eStatus: e2eResult.success ? "passed" : "failed",
-        report: report,
-    };
+async function checkApproval(args) {
+  try {
+    const cfg = resolveConfig(args);
+    const result = await requireApproval(cfg.repo, args.issue);
+    if (result.approved) await addLabel(cfg.repo, args.issue, LABELS.approved);
+    return { success: true, ...result };
+  } catch (e) { return fail(e.message); }
 }
 
-// Tool 6: Get status
+async function createTestPr(args) {
+  try {
+    const cfg = resolveConfig(args);
+    const approval = await requireApproval(cfg.repo, args.issue);
+    if (!approval.approved) return fail(`Blocked: ${approval.reason}`, { gate: "approval" });
+    const base = await defaultBranch(cfg.repo);
+    const branch = branchName(args.issue, "test");
+    const info = await inspectBranch(args.workdir, branch, base);
+    if (info.error) return fail(info.error);
+    const nonTest = info.files.filter((f) => !TEST_FILE_PATTERN.test(f));
+    if (nonTest.length) return fail("The test PR may contain only test changes.", { nonTestFiles: nonTest });
+    const body = `Test cases for #${args.issue}.\n\nPlan: ${approval.plan.url}\nApproved by @${approval.approval.author}: ${approval.approval.url}\n\nThe implementation PR is opened only after this PR is merged.`;
+    const pr = await pushAndOpenPr({ repo: cfg.repo, workdir: args.workdir, branch, base, title: args.title || `test: cases for #${args.issue}`, body });
+    if (!pr.success) return pr;
+    await addLabel(cfg.repo, args.issue, LABELS.testPr);
+    return { ...pr, files: info.files, message: "Test PR open. Next: a human reviews and merges it; then create-impl-pr." };
+  } catch (e) { return fail(e.message); }
+}
+
+async function createImplPr(args) {
+  try {
+    const cfg = resolveConfig(args);
+    const approval = await requireApproval(cfg.repo, args.issue);
+    if (!approval.approved) return fail(`Blocked: ${approval.reason}`, { gate: "approval" });
+    const testPr = await findPrForBranch(cfg.repo, branchName(args.issue, "test"));
+    if (!testPr || !testPr.mergedAt) return fail(`Blocked: the test PR (${branchName(args.issue, "test")}) is not merged yet.`, { gate: "test-pr-merged", testPr });
+    const base = await defaultBranch(cfg.repo);
+    const branch = branchName(args.issue, "impl");
+    const info = await inspectBranch(args.workdir, branch, base);
+    if (info.error) return fail(info.error);
+    const body = `Implements #${args.issue}.\n\nPlan: ${approval.plan.url}\nApproved by @${approval.approval.author}: ${approval.approval.url}\nTests merged in ${testPr.url}`;
+    const pr = await pushAndOpenPr({ repo: cfg.repo, workdir: args.workdir, branch, base, title: args.title || `Implement #${args.issue}`, body });
+    if (!pr.success) return pr;
+    await addLabel(cfg.repo, args.issue, LABELS.implPr);
+    return { ...pr, files: info.files, message: "Implementation PR open. Merge only via merge-and-deploy once reviews and checks pass." };
+  } catch (e) { return fail(e.message); }
+}
+
+async function mergeAndDeploy(args) {
+  try {
+    const cfg = resolveConfig(args);
+    const pr = await ghJson(["pr", "view", String(args.pr), "--repo", cfg.repo, "--json",
+      "number,url,state,isDraft,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,headRefName,headRefOid,baseRefName"]);
+    const m = pr.headRefName.match(/^gstack\/ticket-(\d+)-impl$/);
+    if (!m) return fail(`PR head ${pr.headRefName} is not an implementation branch (gstack/ticket-N-impl).`);
+    const issue = Number(m[1]);
+    const approval = await requireApproval(cfg.repo, issue);
+    if (!approval.approved) return fail(`Blocked: ${approval.reason}`, { gate: "approval" });
+    const testPr = await findPrForBranch(cfg.repo, branchName(issue, "test"));
+    if (!testPr || !testPr.mergedAt) return fail("Blocked: the test PR is not merged.", { gate: "test-pr-merged" });
+    const gates = evaluateMergeGates(pr);
+    if (!gates.ok) return fail("Blocked: merge gates not met.", { gate: "merge", blockers: gates.blockers });
+    if (!args.workdir) return fail("Pass workdir (a local checkout) so the deploy setup and tests can be detected and run.");
+    const setup = detectSetup(args.workdir, cfg, pr.baseRefName);
+    if (setup.deploy.mergeDeploysToProduction && args.confirmProductionDeploy !== true) {
+      return fail("Blocked: merging this PR triggers a production deploy. Ask the human to confirm, then call again with confirmProductionDeploy: true.", {
+        gate: "production-deploy-confirmation",
+        deployWorkflows: setup.deploy.workflows.filter((w) => w.deploysOnMergeToDefaultBranch),
+      });
+    }
+    const merge = await run("gh", ["pr", "merge", String(args.pr), "--repo", cfg.repo, "--squash", "--delete-branch", "--match-head-commit", pr.headRefOid]);
+    if (!merge.ok) return fail(`gh pr merge failed: ${merge.stderr.trim()}`, { gate: "merge" });
+    const merged = await ghJson(["pr", "view", String(args.pr), "--repo", cfg.repo, "--json", "state,mergedAt,mergeCommit"]);
+    if (merged.state !== "MERGED") return fail(`Merge not confirmed: PR state is ${merged.state}.`);
+    const sha = merged.mergeCommit && merged.mergeCommit.oid;
+
+    // Bring the checkout to the merge commit and run the detected tests.
+    await run("git", ["fetch", "origin", pr.baseRefName], { cwd: args.workdir });
+    await run("git", ["switch", pr.baseRefName], { cwd: args.workdir });
+    await run("git", ["merge", "--ff-only", `origin/${pr.baseRefName}`], { cwd: args.workdir });
+    const tests = [];
+    for (const c of (setup.e2e && setup.e2e.commands) || []) {
+      const [cmd, ...rest] = c.argv;
+      const r = await run(cmd, rest, { cwd: `${args.workdir}/${c.cwd}`, env: { ...process.env, CI: "true" } });
+      tests.push({ command: c.command, cwd: c.cwd, source: c.source, exitCode: r.exitCode, passed: r.ok, output: (r.stdout + r.stderr).slice(-20000) });
+    }
+    const runs = sha ? await ghJson(["run", "list", "--repo", cfg.repo, "--commit", sha, "--json", "name,status,conclusion,url"]).catch(() => []) : [];
+    if (sha) await addLabel(cfg.repo, issue, LABELS.deployed);
+    await removeLabel(cfg.repo, issue, LABELS.awaiting);
+
+    const testLine = tests.length
+      ? tests.map((t) => `\`${t.command}\` in \`${t.cwd}\` → exit ${t.exitCode} (${t.passed ? "passed" : "FAILED"})`).join("; ")
+      : "none detected";
+    const deployLine = setup.deploy.skipped
+      ? "skipped: no deploy config detected"
+      : `deploy workflows: ${setup.deploy.workflows.map((w) => w.file).join(", ") || "none"}; runs for merge commit: ${runs.map((r) => `${r.name} ${r.status}/${r.conclusion || "-"}`).join(", ") || "none yet"}`;
+    const report = [
+      "## Ticket Manager Report",
+      `- Ticket: #${issue}`,
+      `- Plan comment: ${approval.plan.url}`,
+      `- Human approval: @${approval.approval.author} "${approval.approval.body.trim()}" ${approval.approval.url}`,
+      `- Test PR: ${testPr.url} (merged ${testPr.mergedAt})`,
+      `- Implementation PR: ${pr.url}`,
+      `- Merge verification: state MERGED, commit ${sha || "unknown"}`,
+      `- Deployment: ${deployLine}`,
+      `- Tests (${setup.e2e && setup.e2e.isTrueE2E ? "E2E" : "fallback, no E2E script found"}): ${testLine}`,
+      `- Blockers: ${tests.some((t) => !t.passed) ? "test failures, see output" : "none"}`,
+      `- Next human action: ${tests.some((t) => !t.passed) ? "investigate failing tests" : "verify the deployment"}`,
+    ].join("\n");
+    await run("gh", ["issue", "comment", String(issue), "--repo", cfg.repo, "--body", report]);
+    return { success: tests.every((t) => t.passed), mergeCommit: sha, tests, workflowRuns: runs, report };
+  } catch (e) { return fail(e.message); }
+}
+
 async function getStatus(args) {
-    const config = await getGHConfig();
-    const repo = args.repo || config.repo;
-    const issueNumber = args.issue;
-    
-    if (!repo) return { success: false, error: "Repository not configured" };
-    
-    let query = `repo:${repo} `;
-    if (issueNumber) {
-        query += `#${issueNumber}`;
-    } else {
-        query += `label:ready-to-plan,awaiting-plan-approval,plan-approved,test-pr-created,impl-pr-created,deployed`;
+  try {
+    const cfg = resolveConfig(args);
+    if (args.issue) {
+      const issue = await ghJson(["issue", "view", String(args.issue), "--repo", cfg.repo, "--json", "number,title,url,labels,state"]);
+      const approval = findApproval(await issueComments(cfg.repo, args.issue));
+      const testPr = await findPrForBranch(cfg.repo, branchName(args.issue, "test"));
+      const implPr = await findPrForBranch(cfg.repo, branchName(args.issue, "impl"));
+      return { success: true, issue, approval, testPr, implPr };
     }
-    
-    const result = await runCommand(
-        `gh issue list --repo "${repo}" --search "${query}" --json number,title,labels,state --limit 20`
-    );
-    
-    if (!result.success) return result;
-    
-    try {
-        const issues = JSON.parse(result.output);
-        
-        // Categorize by status
-        const status = {
-            readyForPlanning: [],
-            awaitingApproval: [],
-            planApproved: [],
-            testPRCreated: [],
-            implementationInProgress: [],
-            deployed: [],
-        };
-        
-        for (const issue of issues) {
-            const labels = issue.labels.map((l) => l.name);
-            if (labels.includes("ready-to-plan")) status.readyForPlanning.push(issue);
-            else if (labels.includes("awaiting-plan-approval")) status.awaitingApproval.push(issue);
-            else if (labels.includes("plan-approved")) status.planApproved.push(issue);
-            else if (labels.includes("test-pr-created")) status.testPRCreated.push(issue);
-            else if (labels.includes("impl-pr-created")) status.implementationInProgress.push(issue);
-            else if (labels.includes("deployed")) status.deployed.push(issue);
-        }
-        
-        return {
-            success: true,
-            status: status,
-            summary: `Total: ${issues.length} tickets | Ready: ${status.readyForPlanning.length} | Awaiting: ${status.awaitingApproval.length} | Deployed: ${status.deployed.length}`,
-        };
-    } catch (e) {
-        return { success: false, error: `Failed to parse status: ${e.message}` };
+    const labels = Object.values(LABELS).join(",");
+    const issues = await ghJson(["issue", "list", "--repo", cfg.repo, "--search", `label:${labels}`, "--state", "all", "--limit", "50", "--json", "number,title,labels,state"]);
+    const byStage = Object.fromEntries(Object.values(LABELS).map((l) => [l, []]));
+    for (const i of issues) {
+      const names = i.labels.map((l) => l.name);
+      const stage = [...Object.values(LABELS)].reverse().find((l) => names.includes(l));
+      if (stage) byStage[stage].push({ number: i.number, title: i.title, state: i.state });
     }
+    return { success: true, byStage };
+  } catch (e) { return fail(e.message); }
 }
 
-// Register tools
-const session = await joinSession({
-    tools: [
-        {
-            name: "pick-ticket",
-            description:
-                "Pick the next ticket from backlog that's ready for planning. Returns ticket number and title.",
-            parameters: {
-                type: "object",
-                properties: {
-                    repo: {
-                        type: "string",
-                        description: "GitHub repository (owner/repo format)",
-                    },
-                    filter: {
-                        type: "string",
-                        description: "GitHub issue query filter (e.g., 'is:open label:ready-to-plan')",
-                    },
-                },
-            },
-            handler: pickTicket,
-        },
-        {
-            name: "generate-plan",
-            description:
-                "Generate a comprehensive implementation plan for a ticket and post it as a comment. Ticket is marked as awaiting-plan-approval.",
-            parameters: {
-                type: "object",
-                properties: {
-                    repo: {
-                        type: "string",
-                        description: "GitHub repository (owner/repo format)",
-                    },
-                    issue: {
-                        type: "number",
-                        description: "Issue number",
-                    },
-                },
-                required: ["issue"],
-            },
-            handler: generatePlan,
-        },
-        {
-            name: "create-test-pr",
-            description:
-                "Create a test PR for a ticket using gstack. Creates a branch gstack/ticket-{issue}-test with test cases.",
-            parameters: {
-                type: "object",
-                properties: {
-                    repo: {
-                        type: "string",
-                        description: "GitHub repository (owner/repo format)",
-                    },
-                    issue: {
-                        type: "number",
-                        description: "Issue number",
-                    },
-                },
-                required: ["issue"],
-            },
-            handler: createTestPR,
-        },
-        {
-            name: "create-impl-pr",
-            description:
-                "Create an implementation PR for a ticket using gstack. Creates a branch gstack/ticket-{issue}-impl for the implementation.",
-            parameters: {
-                type: "object",
-                properties: {
-                    repo: {
-                        type: "string",
-                        description: "GitHub repository (owner/repo format)",
-                    },
-                    issue: {
-                        type: "number",
-                        description: "Issue number",
-                    },
-                },
-                required: ["issue"],
-            },
-            handler: createImplPR,
-        },
-        {
-            name: "merge-and-deploy",
-            description:
-                "Merge implementation PR and run E2E tests. Generates deployment report with test results.",
-            parameters: {
-                type: "object",
-                properties: {
-                    repo: {
-                        type: "string",
-                        description: "GitHub repository (owner/repo format)",
-                    },
-                    pr: {
-                        type: "number",
-                        description: "Pull request number",
-                    },
-                    env: {
-                        type: "string",
-                        description: "Target environment (dev, staging, production)",
-                        enum: ["dev", "staging", "production"],
-                    },
-                },
-                required: ["pr"],
-            },
-            handler: mergeDeploy,
-        },
-        {
-            name: "get-status",
-            description:
-                "Get status of tickets across the workflow. Shows tickets by stage: ready-to-plan, awaiting-approval, plan-approved, test-pr-created, implemented, deployed.",
-            parameters: {
-                type: "object",
-                properties: {
-                    repo: {
-                        type: "string",
-                        description: "GitHub repository (owner/repo format)",
-                    },
-                    issue: {
-                        type: "number",
-                        description: "Specific issue number to get status for",
-                    },
-                },
-            },
-            handler: getStatus,
-        },
-    ],
+// ---------- registration ----------
+
+const repo = { type: "string", description: "GitHub repository owner/repo. Defaults to TICKET_MANAGER_REPO." };
+const issue = { type: "number", description: "Issue number" };
+const workdir = { type: "string", description: "Absolute path to a local checkout of the repository" };
+
+await joinSession({
+  tools: [
+    { name: "pick-ticket", description: "Pick at most one open issue matching the query that is not already in progress. Read-only.",
+      parameters: { type: "object", properties: { repo, filter: { type: "string", description: "Issue search (default is:open label:ready-to-plan)" } } }, handler: pickTicket },
+    { name: "get-ticket-context", description: "Fetch the issue, its comments, and the auto-detected test command and deploy setup, so you can write the plan.",
+      parameters: { type: "object", properties: { repo, issue, workdir }, required: ["issue"] }, handler: getTicketContext },
+    { name: "post-plan", description: "Post the implementation plan you wrote as one issue comment and label the issue awaiting-plan-approval. Then stop.",
+      parameters: { type: "object", properties: { repo, issue, plan: { type: "string", description: "Full plan in Markdown" } }, required: ["issue", "plan"] }, handler: postPlan },
+    { name: "check-approval", description: `Verify that a human (not a bot) posted a separate comment exactly "${APPROVAL_TEXT}" after the latest plan comment.`,
+      parameters: { type: "object", properties: { repo, issue }, required: ["issue"] }, handler: checkApproval },
+    { name: "create-test-pr", description: "After approval, push the committed test-only changes on gstack/ticket-{issue}-test and open the test PR.",
+      parameters: { type: "object", properties: { repo, issue, workdir, title: { type: "string" } }, required: ["issue", "workdir"] }, handler: createTestPr },
+    { name: "create-impl-pr", description: "After the test PR is merged, push gstack/ticket-{issue}-impl and open the implementation PR.",
+      parameters: { type: "object", properties: { repo, issue, workdir, title: { type: "string" } }, required: ["issue", "workdir"] }, handler: createImplPr },
+    { name: "merge-and-deploy", description: "Merge the implementation PR only if approval, test-PR merge, reviews, checks and mergeability all pass. If merging triggers a production deploy, ask the human first and pass confirmProductionDeploy: true. Then run detected tests and post a report.",
+      parameters: { type: "object", properties: { repo, pr: { type: "number", description: "Implementation PR number" }, workdir,
+        confirmProductionDeploy: { type: "boolean", description: "Set true only after the human explicitly confirmed the production deploy in this conversation" },
+        env: { type: "string", enum: ["dev", "staging", "production"] } }, required: ["pr", "workdir"] }, handler: mergeAndDeploy },
+    { name: "get-status", description: "Show where tickets are in the workflow, or the full state of one ticket.",
+      parameters: { type: "object", properties: { repo, issue } }, handler: getStatus },
+  ],
 });

@@ -75,7 +75,7 @@ export TICKET_MANAGER_E2E_ENV="dev"
 export DEPLOYMENT_CONFIG_PATH="config/deployment.yaml"
 gh auth status
 git --version
-gstack --version
+ls ~/.claude/skills/ship   # gstack is a set of Claude skills, not a CLI
 ```
 
 Test with a plan-only prompt:
