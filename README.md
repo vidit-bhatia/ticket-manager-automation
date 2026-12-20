@@ -258,6 +258,29 @@ leadership-work:
 - **Parity rule:** the Claude and Copilot versions must stay at parity. For leadership-work, `.github/skills/leadership-work/SKILL.md` must keep the same headings as `skills/leadership-work/SKILL.md`, with identical Stage 0, Stage 2, Stage 3 and Rules sections and an identical `references/projects.example.yml`. Only the Stage 1 source wording and the Routing section may differ, to fit each platform. For ticket-manager, `tests/lib.test.mjs` checks that `SKILL.md`, `manifest.json` and the extension share the approval text, query, branch names, labels and deploy rules. Change both sides in the same PR.
 - Packaging: `npm run package:claude-skill` and `npm run package:leadership-skill` write to `dist/`. Do not commit `dist/`.
 
+## Releases
+
+Releases are versioned with [Semantic Versioning](https://semver.org/), and [CHANGELOG.md](CHANGELOG.md) follows [Keep a Changelog](https://keepachangelog.com/). Each GitHub release has these assets:
+
+| Asset | Contents |
+|---|---|
+| `ticket-manager-vX.Y.Z.skill.zip` | Claude skill ZIP for Claude Desktop / claude.ai |
+| `leadership-work-vX.Y.Z.skill.zip` | Claude skill ZIP for Claude Desktop / claude.ai |
+| `copilot-skills-vX.Y.Z.zip` | `.github/skills/` and `.github/prompts/`, ready to unzip into a repository root |
+| `SHA256SUMS.txt` | SHA-256 checksums of the ZIPs (`sha256sum -c SHA256SUMS.txt`) |
+
+CI (`.github/workflows/ci.yml`) runs `npm test` on every pull request and on every push to `main`.
+
+To cut a release:
+
+1. Add entries under `## [Unreleased]` in `CHANGELOG.md` as you merge changes.
+2. On a branch, run `bash scripts/release.sh X.Y.Z`. It bumps the version in `package.json` and `manifest.json`, moves the Unreleased entries into a dated `X.Y.Z` section, runs `npm test`, and commits `Release vX.Y.Z`. It does not tag or push. It prints the commands for that.
+3. Merge that commit to `main`, then either:
+   - push the tag: `git tag vX.Y.Z <merge-commit>` and `git push origin vX.Y.Z`; or
+   - run **Actions → Release → Run workflow** on `main` with version `X.Y.Z`, which creates and pushes the tag for you.
+
+The release workflow (`.github/workflows/release.yml`) checks that the tag equals `v` plus the `package.json` version and that `CHANGELOG.md` has that section. It then runs `npm test`, builds the assets with `scripts/build-release.sh`, and publishes the release with `gh release create`, using the changelog section as release notes. Only that job has `contents: write`, and it uses no third-party release actions. To build the assets locally, run `bash scripts/build-release.sh`; they land in `dist/release/`.
+
 ## 8. Troubleshooting
 
 | Symptom | Fix |

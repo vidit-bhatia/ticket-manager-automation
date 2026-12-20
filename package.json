@@ -1,6 +1,6 @@
 {
   "name": "ticket-manager-automation",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Automates GitHub ticket management through 3 stages: planning, PR creation, and deployment with E2E testing. Available as Claude skill and GitHub Copilot automation.",
   "main": ".github/extensions/ticket-manager-automation/extension.mjs",
   "scripts": {
