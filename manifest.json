@@ -4,7 +4,7 @@
   "displayName": "Ticket Manager Automation",
   "description": "GitHub Copilot extension for the ticket-manager workflow. Same gates as the Claude skill in skills/ticket-manager; uses git and gh for PR steps.",
   "author": "Vidit Bhatia",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "copilot": {
     "type": "agent",
     "capabilities": {

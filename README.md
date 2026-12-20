@@ -179,4 +179,4 @@ Run scripts only with deliberate configuration and review their output. They do 
 
 ## License
 
-MIT
+Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
