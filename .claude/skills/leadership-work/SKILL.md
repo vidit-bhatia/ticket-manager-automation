@@ -1,13 +1,34 @@
 ---
 name: leadership-work
-description: Run general-purpose leadership and management work (reports, status updates, briefs, analyses, decks, memos) in three stages: write a precise prompt, plan, then execute and deliver.
+description: "Run general-purpose leadership and management work (reports, status updates, briefs, analyses, decks, memos): resolve the right project, write a precise prompt, plan, then execute and deliver. Safe for scheduled runs."
 ---
 
 # Leadership Work
 
 Use this skill for non-code work done for leadership and management: status reports, weekly or monthly updates, analyses, briefs, decision memos, board or review decks, meeting prep, summaries of long threads or documents, and similar.
 
-Every task runs through three stages in order: **Prompt → Plan → Execute**. Do not skip a stage, even for small tasks; for small tasks each stage can be a few lines.
+Every task first resolves its project (Stage 0), then runs through three stages in order: **Prompt → Plan → Execute**. Do not skip a stage, even for small tasks; for small tasks each stage can be a few lines.
+
+## Stage 0: Resolve the project
+
+Before Stage 1, work out which project this task belongs to and switch to it. Do this on every run, and treat it as mandatory when the run is unattended (a schedule, cron, trigger, or GitHub Action) because nobody is there to correct a wrong guess.
+
+A *project* is the context the work belongs to: its working folder or repository, its sources, its default audience, and where its deliverables go. Projects are listed in a registry file, `leadership-projects.yml`, looked up in this order: the path in `LEADERSHIP_WORK_PROJECTS`, the current workspace root, then `~/.config/leadership-work/projects.yml`. See `references/projects.example.yml` for the format.
+
+Resolve the project in this order and stop at the first match:
+
+1. **Explicit**: a project named in the task or the schedule's prompt (for example `project: catalog-quality`), or in `LEADERSHIP_WORK_PROJECT`.
+2. **Schedule binding**: the registry entry whose `schedules` list names this schedule or trigger.
+3. **Match**: compare the task text with each project's `name`, `aliases` and `keywords`. Accept a match only when exactly one project matches clearly.
+4. **Current workspace**: the project whose `path` or `repo` is the current folder or repository.
+
+Then:
+
+- **One project found**: switch to it. Change to its `path` (or check out its `repo`), load its `sources`, `audience`, `output` and `style` as defaults for Stage 1, and state the project and how it was chosen at the top of the Stage 1 output, for example `Project: catalog-quality (from schedule binding)`.
+- **No match or more than one**: in an interactive run, ask the user which project, listing the candidates. In an unattended run, do not guess and do not execute. Write a short "needs project" note to the run's output (the default `output` location from the registry, else the run log) listing the candidates and the reason, and stop.
+- **Project found but not reachable** (folder missing, repo not cloned, connector not available): stop and report what is missing instead of running in the wrong place.
+
+Never fall back silently to whatever folder or repository the run happened to start in.
 
 ## Stage 1: Turn the task into a prompt
 
@@ -75,6 +96,7 @@ Use the best tool for the deliverable and the sources, when available:
 ## Output template for Stage 1 and 2 (shown to the user)
 
 ```
+Project: … (how it was chosen)
 **Prompt**
 Goal: …
 Audience: …

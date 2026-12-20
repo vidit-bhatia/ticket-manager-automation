@@ -139,3 +139,30 @@ test("parity: leadership-work Claude and Copilot skills share stages and rules",
   assert.ok(prompt.includes(".github/skills/leadership-work/SKILL.md"), "prompt points at the Copilot skill");
   assert.match(prompt, /^---\n[\s\S]*mode: agent[\s\S]*---/);
 });
+
+test("parity: leadership-work Stage 0 project resolution matches on both platforms", () => {
+  const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
+  const claude = read("../skills/leadership-work/SKILL.md");
+  const copilot = read("../.github/skills/leadership-work/SKILL.md");
+  const prompt = read("../.github/prompts/leadership-work.prompt.md");
+  const stage0 = (s) => {
+    const start = s.indexOf("## Stage 0: Resolve the project\n");
+    assert.ok(start >= 0, "missing Stage 0");
+    return s.slice(start, s.indexOf("\n## ", start + 1)).trim();
+  };
+  assert.equal(stage0(copilot), stage0(claude), "Stage 0 identical");
+  for (const s of [claude, copilot]) {
+    assert.ok(s.indexOf("## Stage 0") < s.indexOf("## Stage 1"), "Stage 0 before Stage 1");
+    assert.ok(s.includes("Project: … (how it was chosen)"), "output template names the project");
+    for (const k of ["LEADERSHIP_WORK_PROJECTS", "LEADERSHIP_WORK_PROJECT`", "~/.config/leadership-work/projects.yml", "Never fall back silently"]) {
+      assert.ok(s.includes(k), `mentions ${k}`);
+    }
+  }
+  const yClaude = read("../skills/leadership-work/references/projects.example.yml");
+  const yCopilot = read("../.github/skills/leadership-work/references/projects.example.yml");
+  assert.equal(yCopilot, yClaude, "projects.example.yml identical");
+  assert.match(yClaude, /^projects:$/m);
+  assert.match(yClaude, /^\s+schedules: \[/m);
+  assert.ok(prompt.includes("${input:project:"), "prompt has a project input");
+  assert.ok(/Stage 0/.test(prompt), "prompt mentions Stage 0");
+});

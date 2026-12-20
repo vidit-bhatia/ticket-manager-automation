@@ -78,7 +78,8 @@ if command -v zip >/dev/null && command -v unzip >/dev/null; then
   fi
   if out="$(bash scripts/package-claude-skill.sh leadership-work 2>&1)" \
     && listing="$(unzip -l dist/leadership-work.skill.zip)" \
-    && [[ "$listing" == *'leadership-work/SKILL.md'* ]]; then
+    && [[ "$listing" == *'leadership-work/SKILL.md'* ]] \
+    && [[ "$listing" == *'leadership-work/references/projects.example.yml'* ]]; then
     pass "package-claude-skill.sh leadership-work builds a valid ZIP"
   else
     echo "$out"

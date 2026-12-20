@@ -1,0 +1,25 @@
+# leadership-projects.yml — registry of projects the leadership-work skill can run in.
+# Copy to one of: $LEADERSHIP_WORK_PROJECTS, <workspace>/leadership-projects.yml,
+# or ~/.config/leadership-work/projects.yml
+projects:
+  - name: catalog-quality
+    aliases: [catalog score, catalog report]
+    keywords: [catalog, seller catalog, power bi]
+    path: ~/Development/work/catalog-quality      # local working folder
+    repo: owner/catalog-quality                     # optional GitHub repo
+    sources:
+      - "Google Drive folder: Catalog Scores"
+      - "Jira project: CAT"
+    audience: "Leadership team"
+    output: "Google Docs folder: Leadership Reports/Catalog"
+    style: "One page, executive summary first"
+    schedules: [weekly-catalog-update]             # schedule/trigger names bound to this project
+
+  - name: network-growth
+    aliases: [growth update]
+    keywords: [orders, GMV, network participants]
+    path: ~/Development/work/network-growth
+    sources: ["Google Sheet: Network Metrics"]
+    audience: "CEO"
+    output: "reports/"
+    schedules: [monday-growth-brief]
