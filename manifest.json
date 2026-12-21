@@ -1,6 +1,6 @@
 {
   "name": "ticket-manager-skill",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "displayName": "Ticket Manager Automation",
   "description": "GitHub Copilot extension for the ticket-manager workflow. Same gates as the Claude skill in skills/ticket-manager; uses git and gh for PR steps.",
   "author": "Vidit Bhatia",
