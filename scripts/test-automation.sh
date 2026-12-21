@@ -9,22 +9,24 @@ failures=0
 pass() { echo "PASS  $1"; }
 fail() { echo "FAIL  $1"; failures=$((failures + 1)); }
 
-# 1. Claude Code skill must match the canonical skill.
-if diff -r skills/ticket-manager .claude/skills/ticket-manager >/dev/null; then
-  pass "Claude Code skill matches skills/ticket-manager"
-else
-  fail "Claude Code skill has drifted; run: bash scripts/sync-skills.sh"
-fi
-
-# 2. SKILL.md frontmatter has name and description.
-skill=skills/ticket-manager/SKILL.md
-if [[ "$(head -n1 "$skill")" == "---" ]] \
-  && grep -q '^name: ticket-manager$' "$skill" \
-  && grep -q '^description: .\+' "$skill"; then
-  pass "SKILL.md frontmatter has name and description"
-else
-  fail "SKILL.md frontmatter is missing name or description"
-fi
+# 1. Each Claude Code skill must match its canonical skill.
+# 2. Each SKILL.md frontmatter has name and description.
+for dir in skills/*/; do
+  name="$(basename "$dir")"
+  if diff -r "skills/$name" ".claude/skills/$name" >/dev/null 2>&1; then
+    pass "Claude Code skill matches skills/$name"
+  else
+    fail "Claude Code skill $name has drifted; run: bash scripts/sync-skills.sh"
+  fi
+  skill="skills/$name/SKILL.md"
+  if [[ "$(head -n1 "$skill")" == "---" ]] \
+    && grep -q "^name: $name\$" "$skill" \
+    && grep -q '^description: .\+' "$skill"; then
+    pass "$skill frontmatter has name and description"
+  else
+    fail "$skill frontmatter is missing name or description"
+  fi
+done
 
 # 3. Files the skill references exist.
 if [[ -f skills/ticket-manager/references/workflow.md ]]; then
@@ -63,13 +65,25 @@ rm -f /tmp/tm-node-test.$$
 
 # 8. The package script builds a ZIP with the expected layout.
 if command -v zip >/dev/null && command -v unzip >/dev/null; then
+  # Capture the listing first: piping unzip into grep -q under pipefail can
+  # fail with SIGPIPE when grep exits early.
   if out="$(bash scripts/package-claude-skill.sh 2>&1)" \
-    && unzip -l dist/ticket-manager.skill.zip | grep -q 'ticket-manager/SKILL.md' \
-    && unzip -l dist/ticket-manager.skill.zip | grep -q 'ticket-manager/references/workflow.md'; then
+    && listing="$(unzip -l dist/ticket-manager.skill.zip)" \
+    && [[ "$listing" == *'ticket-manager/SKILL.md'* ]] \
+    && [[ "$listing" == *'ticket-manager/references/workflow.md'* ]]; then
     pass "package-claude-skill.sh builds a valid ZIP"
   else
     echo "$out"
     fail "package-claude-skill.sh failed or ZIP layout is wrong"
+  fi
+  if out="$(bash scripts/package-claude-skill.sh leadership-work 2>&1)" \
+    && listing="$(unzip -l dist/leadership-work.skill.zip)" \
+    && [[ "$listing" == *'leadership-work/SKILL.md'* ]] \
+    && [[ "$listing" == *'leadership-work/references/projects.example.yml'* ]]; then
+    pass "package-claude-skill.sh leadership-work builds a valid ZIP"
+  else
+    echo "$out"
+    fail "package-claude-skill.sh leadership-work failed or ZIP layout is wrong"
   fi
 else
   echo "SKIP  zip/unzip not installed; packaging not tested"

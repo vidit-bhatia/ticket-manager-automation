@@ -1,8 +1,11 @@
 # Claude Ticket Manager Quick Start
 
+> **Note:** The [README](../README.md) is the authoritative guide for installing, configuring and running both skills (ticket-manager and leadership-work). Where this page differs from it, follow the README.
+
+
 ## Claude Desktop
 
-1. Run `npm run package-claude-skill`.
+1. Run `npm run package:claude-skill`.
 2. Upload `dist/ticket-manager.skill.zip` in Claude Desktop Settings → Skills/Capabilities.
 3. Enable the skill and a GitHub connector/MCP or code-execution environment.
 4. Ask for a read-only selection test:

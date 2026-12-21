@@ -99,7 +99,7 @@ ticket-manager-automation/
 │   ├── stage2-pr-creation.sh          # Stage 2
 │   └── stage3-deploy.sh               # Stage 3
 ├── manifest.json                       # Skill configuration
-├── LICENSE                             # MIT License
+├── LICENSE                             # Apache License 2.0
 └── .gitignore                          # Git ignore rules
 ```
 

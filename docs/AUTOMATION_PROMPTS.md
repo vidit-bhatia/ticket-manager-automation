@@ -1,4 +1,7 @@
 # GitHub Copilot Automation Prompts
+
+> **Note:** The [README](../README.md) is the authoritative guide for installing, configuring and running both skills (ticket-manager and leadership-work). Where this page differs from it, follow the README.
+
 ## Copy-paste these prompts into GitHub UI for each automation
 
 ---

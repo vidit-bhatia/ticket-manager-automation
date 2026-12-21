@@ -1,5 +1,8 @@
 # Claude Skill Deployment
 
+> **Note:** The [README](../README.md) is the authoritative guide for installing, configuring and running both skills (ticket-manager and leadership-work). Where this page differs from it, follow the README.
+
+
 This repository has two real Claude integrations and one unrelated GitHub Copilot integration:
 
 - **Claude Desktop:** `skills/ticket-manager/SKILL.md`, packaged for upload.
