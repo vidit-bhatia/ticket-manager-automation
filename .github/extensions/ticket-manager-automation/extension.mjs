@@ -1,14 +1,15 @@
 // Extension: ticket-manager-automation (GitHub Copilot)
 // Same workflow and gates as the Claude skill in skills/ticket-manager/SKILL.md:
-// pick one ticket -> post plan -> separate human "approved" comment -> test PR -> test PR merged
+// pick up to TICKET_MANAGER_SPEED tickets per run per day -> post one plan per ticket -> separate human "approved" comment -> test PR -> test PR merged
 // -> implementation PR -> merge only when gates pass (and the human confirms a production deploy)
 // -> run detected tests -> report. Copilot cannot run gstack's Claude skills, so PR steps use git and gh.
 // All logic that can be tested without GitHub lives in ./lib.mjs.
 
 import { joinSession } from "@github/copilot-sdk/extension";
 import {
-  LABELS, PLAN_MARKER, APPROVAL_TEXT,
-  branchName, run, ghJson, resolveConfig, selectTicket, findApproval, evaluateMergeGates, detectSetup,
+  LABELS, PLAN_MARKER, APPROVAL_TEXT, DEFAULT_SPEED, MAX_SPEED, SPEED_TIMEZONE,
+  branchName, run, ghJson, resolveConfig, findApproval, evaluateMergeGates, detectSetup,
+  utcDay, ticketsPickedToday, planPick, speedLimitLine,
 } from "./lib.mjs";
 
 const TEST_FILE_PATTERN = /(^|\/)(tests?|__tests__|spec|e2e|cypress|playwright)\/|\.(test|spec|e2e)\.[cm]?[jt]sx?$/i;
@@ -28,6 +29,17 @@ async function removeLabel(repo, issue, label) {
 
 async function issueComments(repo, issue) {
   return ghJson(["api", "--paginate", `repos/${repo}/issues/${issue}/comments?per_page=100`]).then((x) => x || []);
+}
+
+// Issues whose awaiting-plan-approval label was added today (UTC): the tickets already picked today.
+async function pickedToday(repo, now = new Date()) {
+  const day = utcDay(now);
+  const updated = await ghJson(["issue", "list", "--repo", repo, "--state", "all", "--search", `updated:>=${day}`, "--limit", "100", "--json", "number"]);
+  const eventsByIssue = {};
+  for (const { number } of updated || []) {
+    eventsByIssue[number] = await ghJson(["api", "--paginate", `repos/${repo}/issues/${number}/events?per_page=100`]).then((x) => x || []);
+  }
+  return ticketsPickedToday(eventsByIssue, now);
 }
 
 async function defaultBranch(repo) {
@@ -76,10 +88,14 @@ async function pushAndOpenPr({ repo, workdir, branch, base, title, body }) {
 async function pickTicket(args) {
   try {
     const cfg = resolveConfig(args);
-    const issues = await ghJson(["issue", "list", "--repo", cfg.repo, "--search", cfg.query, "--limit", "20", "--json", "number,title,url,labels"]);
-    const ticket = selectTicket(issues);
-    if (!ticket) return { success: true, ticket: null, message: `No ticket matching "${cfg.query}" that is not already in progress.` };
-    return { success: true, ticket, message: `Picked #${ticket.number}: ${ticket.title}. Next: get-ticket-context, write the plan, then post-plan. Pick only this one ticket.` };
+    const already = await pickedToday(cfg.repo);
+    const issues = await ghJson(["issue", "list", "--repo", cfg.repo, "--search", cfg.query, "--limit", "50", "--json", "number,title,url,labels"]);
+    const pick = planPick({ issues, speed: cfg.speed, pickedToday: already.length });
+    const base = { success: true, speed: cfg.speed, pickedToday: already, timezone: SPEED_TIMEZONE, tickets: pick.tickets, ticket: pick.tickets[0] || null, report: pick.report };
+    if (pick.limitReached) return { ...base, message: `Picked nothing: ${pick.report}.` };
+    if (!pick.tickets.length) return { ...base, message: `No ticket matching "${cfg.query}" that is not already in progress. ${pick.report}` };
+    const list = pick.tickets.map((t) => `#${t.number}: ${t.title}`).join("; ");
+    return { ...base, message: `Picked ${list}. ${pick.report}. For each ticket separately: get-ticket-context, write its plan, then post-plan. Each ticket needs its own human approval.` };
   } catch (e) { return fail(e.message); }
 }
 
@@ -113,6 +129,11 @@ async function postPlan(args) {
       if (!plan.toLowerCase().includes(word)) return fail(`Plan must include a ${word} section.`);
     }
     if (/^\s*approved\s*$/im.test(plan)) return fail(`The plan must not contain a line that says "${APPROVAL_TEXT}".`);
+    // Enforce the daily speed limit again at the moment a new ticket is taken on.
+    const already = await pickedToday(cfg.repo);
+    if (!already.includes(Number(args.issue)) && already.length >= cfg.speed) {
+      return fail(`Blocked: ${speedLimitLine(already.length, cfg.speed)}. Raise TICKET_MANAGER_SPEED or wait for the next UTC day.`, { gate: "speed" });
+    }
     const body = `${PLAN_MARKER}\n${plan}\n\n---\nTo approve, reply with a separate comment whose entire text is \`${APPROVAL_TEXT}\`.`;
     const r = await run("gh", ["issue", "comment", String(args.issue), "--repo", cfg.repo, "--body", body]);
     if (!r.ok) return fail(`gh issue comment failed: ${r.stderr.trim()}`);
@@ -264,12 +285,14 @@ const workdir = { type: "string", description: "Absolute path to a local checkou
 
 await joinSession({
   tools: [
-    { name: "pick-ticket", description: "Pick at most one open issue matching the query that is not already in progress. Read-only.",
-      parameters: { type: "object", properties: { repo, filter: { type: "string", description: "Issue search (default is:open label:ready-to-plan)" } } }, handler: pickTicket },
+    { name: "pick-ticket", description: "Pick up to speed open issues matching the query that are not already in progress, minus the tickets already picked today (UTC). Read-only.",
+      parameters: { type: "object", properties: { repo, filter: { type: "string", description: "Issue search (default is:open label:ready-to-plan)" },
+        speed: { type: "integer", minimum: 1, maximum: MAX_SPEED, description: `Max new tickets per run per day, 1-${MAX_SPEED}. Defaults to TICKET_MANAGER_SPEED, else ${DEFAULT_SPEED}.` } } }, handler: pickTicket },
     { name: "get-ticket-context", description: "Fetch the issue, its comments, and the auto-detected test command and deploy setup, so you can write the plan.",
       parameters: { type: "object", properties: { repo, issue, workdir }, required: ["issue"] }, handler: getTicketContext },
     { name: "post-plan", description: "Post the implementation plan you wrote as one issue comment and label the issue awaiting-plan-approval. Then stop.",
-      parameters: { type: "object", properties: { repo, issue, plan: { type: "string", description: "Full plan in Markdown" } }, required: ["issue", "plan"] }, handler: postPlan },
+      parameters: { type: "object", properties: { repo, issue, plan: { type: "string", description: "Full plan in Markdown" },
+        speed: { type: "integer", minimum: 1, maximum: MAX_SPEED, description: "Same speed as pick-ticket, so the daily limit is enforced here too." } }, required: ["issue", "plan"] }, handler: postPlan },
     { name: "check-approval", description: `Verify that a human (not a bot) posted a separate comment exactly "${APPROVAL_TEXT}" after the latest plan comment.`,
       parameters: { type: "object", properties: { repo, issue }, required: ["issue"] }, handler: checkApproval },
     { name: "create-test-pr", description: "After approval, push the committed test-only changes on gstack/ticket-{issue}-test and open the test PR.",

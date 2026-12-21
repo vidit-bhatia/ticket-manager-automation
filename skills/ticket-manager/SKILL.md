@@ -13,6 +13,7 @@ Resolve these before acting, and ask for any that are missing:
 
 - `TICKET_MANAGER_REPO`: GitHub `owner/repo` (no default; always ask if unset)
 - `TICKET_MANAGER_QUERY`: GitHub issue search (default `is:open label:ready-to-plan`)
+- `TICKET_MANAGER_SPEED`: maximum number of new tickets one run picks up per day (default `1`, maximum `10`). It must be a whole number from 1 to 10. Reject `0`, negatives, decimals, text, or anything above 10 with a clear error, and pick nothing; never round or guess.
 - `TICKET_MANAGER_E2E_CMD`: dev E2E command (optional; auto-detected when unset)
 - `TICKET_MANAGER_E2E_ENV`: target environment (default `dev`)
 - `DEPLOYMENT_CONFIG_PATH`: deployment configuration file to update (optional; auto-detected when unset)
@@ -37,9 +38,12 @@ Follow `references/workflow.md` for the complete state machine, evidence rules, 
 
 ## Workflow and safety gates
 
-1. Pick at most one issue matching the configured query per invocation. Skip issues that already carry `awaiting-plan-approval`, `plan-approved`, `test-pr-created`, `impl-pr-created`, or `deployed`.
-2. Generate the implementation plan and post it as one issue comment, then label the issue `awaiting-plan-approval`.
-3. Stop. A human must reply with a separate comment whose body, after trimming whitespace, is exactly `approved`.
+1. Pick up to `TICKET_MANAGER_SPEED` issues per run per day, in the order the configured query returns them. Skip issues that already carry `awaiting-plan-approval`, `plan-approved`, `test-pr-created`, `impl-pr-created`, or `deployed`. To enforce the per-day limit:
+   - Before picking, count the tickets already picked today. A ticket counts when its `awaiting-plan-approval` label was added today, judged by the label event's timestamp on the current **UTC** calendar day (see the commands below).
+   - Pick at most `TICKET_MANAGER_SPEED - already_picked_today`. If that is 0 or less, pick nothing and report `daily speed limit reached (N/N)` (already picked / speed).
+   - Count again right before posting each plan, and stop if the limit has been reached in the meantime.
+2. For each picked issue, generate its own implementation plan and post it as one comment on that issue, then label the issue `awaiting-plan-approval`.
+3. Stop. For each ticket, a human must reply on that issue with a separate comment whose body, after trimming whitespace, is exactly `approved`. Speed never batches approvals: one approval covers only its own ticket. Later stages (test PR, implementation PR, merge and deploy) still handle one ticket at a time.
 4. Verify the approval from issue comment data, including author and timestamp.
 5. Only after that approval, create the test-case PR.
 6. Wait until the test PR is merged and verify the merged state.
@@ -61,7 +65,12 @@ Do not accept "looks good", "lgtm", "approved except...", or approval inside the
 ## Claude Code commands
 
 ```bash
-gh issue list --repo "$TICKET_MANAGER_REPO" --search "$TICKET_MANAGER_QUERY" --limit 1 --json number,title,url,body,labels
+gh issue list --repo "$TICKET_MANAGER_REPO" --search "$TICKET_MANAGER_QUERY" --limit 50 --json number,title,url,body,labels
+# Tickets already picked today (UTC): issues updated today whose awaiting-plan-approval label was added today
+TODAY="$(date -u +%Y-%m-%d)"
+gh issue list --repo "$TICKET_MANAGER_REPO" --state all --search "updated:>=$TODAY" --limit 100 --json number --jq '.[].number'
+gh api --paginate "repos/$TICKET_MANAGER_REPO/issues/ISSUE_NUMBER/events?per_page=100" \
+  --jq '.[] | select(.event == "labeled" and .label.name == "awaiting-plan-approval") | .created_at'
 gh issue view ISSUE_NUMBER --repo "$TICKET_MANAGER_REPO" --json number,title,url,body,labels,comments
 gh issue comment ISSUE_NUMBER --repo "$TICKET_MANAGER_REPO" --body-file PLAN_FILE
 ```
@@ -100,4 +109,4 @@ Never merge or deploy because of an ordinary PR comment, CI completion, or label
 
 ## Reports
 
-Report only verified facts: action requested; command/API operation and exact result; PR or issue URL; approval author and comment body; merge SHA or merge API output; test command, exit code, and output; deployment configuration changed; blockers and next human action. Use the template in `references/workflow.md`.
+Report only verified facts. For a picking run, list each picked ticket (number, title, URL, plan comment URL) and end with the line `speed: picked X of SPEED (Y already picked today)`, or `daily speed limit reached (N/N)` when nothing could be picked. For every stage: action requested; command/API operation and exact result; PR or issue URL; approval author and comment body; merge SHA or merge API output; test command, exit code, and output; deployment configuration changed; blockers and next human action. Use the template in `references/workflow.md`.

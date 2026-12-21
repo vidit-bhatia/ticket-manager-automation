@@ -9,6 +9,11 @@ import { join } from "node:path";
 export const APPROVAL_TEXT = "approved";
 export const DEFAULT_QUERY = "is:open label:ready-to-plan";
 export const DEFAULT_ENV = "dev";
+// Speed: the maximum number of NEW tickets one run picks up per day (TICKET_MANAGER_SPEED).
+export const DEFAULT_SPEED = 1;
+export const MAX_SPEED = 10;
+// "Today" for the daily limit is the UTC calendar day.
+export const SPEED_TIMEZONE = "UTC";
 export const PLAN_MARKER = "<!-- ticket-manager:plan -->";
 export const LABELS = {
   ready: "ready-to-plan",
@@ -65,17 +70,71 @@ export function resolveConfig(args = {}, env = process.env) {
     e2eCommand: env.TICKET_MANAGER_E2E_CMD || "",
     e2eEnv: args.env || env.TICKET_MANAGER_E2E_ENV || DEFAULT_ENV,
     deployConfigPath: env.DEPLOYMENT_CONFIG_PATH || "",
+    speed: parseSpeed(args.speed ?? env.TICKET_MANAGER_SPEED),
   };
+}
+
+// ---------- speed (tickets per run per day) ----------
+
+// Unset or empty means the default. Accepts a whole number from 1 to MAX_SPEED,
+// as a number or a string of digits; anything else is an error, never a guess.
+export function parseSpeed(value) {
+  if (value === undefined || value === null || (typeof value === "string" && value.trim() === "")) return DEFAULT_SPEED;
+  const n = typeof value === "number" ? value : /^\s*\+?\d+\s*$/.test(String(value)) ? Number(value) : NaN;
+  if (!Number.isInteger(n) || n < 1) {
+    throw new Error(`Invalid speed "${value}": TICKET_MANAGER_SPEED must be a whole number from 1 to ${MAX_SPEED}.`);
+  }
+  if (n > MAX_SPEED) {
+    throw new Error(`Speed ${n} is above the maximum of ${MAX_SPEED}: TICKET_MANAGER_SPEED must be a whole number from 1 to ${MAX_SPEED}.`);
+  }
+  return n;
+}
+
+export function utcDay(date) {
+  return new Date(date).toISOString().slice(0, 10);
+}
+
+// eventsByIssue: { [issueNumber]: GitHub issue events }. A ticket counts as picked today when its
+// awaiting-plan-approval label was added on the current UTC day. Returns the issue numbers.
+export function ticketsPickedToday(eventsByIssue, now = new Date()) {
+  const today = utcDay(now);
+  return Object.entries(eventsByIssue || {})
+    .filter(([, events]) => (events || []).some((e) =>
+      e.event === "labeled" && e.label && e.label.name === LABELS.awaiting && e.created_at && utcDay(e.created_at) === today))
+    .map(([n]) => Number(n));
+}
+
+export function speedReportLine(picked, speed, alreadyToday) {
+  return `speed: picked ${picked} of ${speed} (${alreadyToday} already picked today)`;
+}
+
+export function speedLimitLine(alreadyToday, speed) {
+  return `daily speed limit reached (${alreadyToday}/${speed})`;
+}
+
+// How many tickets this run may still pick, and which ones (in the query's order).
+export function planPick({ issues, speed, pickedToday }) {
+  const remaining = Math.max(0, speed - pickedToday);
+  if (remaining === 0) {
+    return { remaining, tickets: [], limitReached: true, report: speedLimitLine(pickedToday, speed) };
+  }
+  const tickets = selectTickets(issues, remaining);
+  return { remaining, tickets, limitReached: false, report: speedReportLine(tickets.length, speed, pickedToday) };
 }
 
 // ---------- ticket selection ----------
 
+export function isInFlight(issue) {
+  return (issue.labels || []).some((l) => IN_FLIGHT_LABELS.includes(l.name));
+}
+
+// Up to `limit` issues, in the given (query) order, skipping issues already in flight.
+export function selectTickets(issues, limit) {
+  return (issues || []).filter((i) => !isInFlight(i)).slice(0, Math.max(0, limit));
+}
+
 export function selectTicket(issues) {
-  for (const issue of issues || []) {
-    const names = (issue.labels || []).map((l) => l.name);
-    if (!names.some((n) => IN_FLIGHT_LABELS.includes(n))) return issue;
-  }
-  return null;
+  return selectTickets(issues, 1)[0] || null;
 }
 
 // ---------- approval ----------
