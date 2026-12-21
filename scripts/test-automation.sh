@@ -63,6 +63,19 @@ else
 fi
 rm -f /tmp/tm-node-test.$$
 
+# 8a. CHANGELOG.md has a section for the package.json version.
+pkg_version="$(node -p "require('./package.json').version")"
+if bash scripts/changelog-section.sh "$pkg_version" >/dev/null 2>&1; then
+  pass "CHANGELOG.md has entries for $pkg_version"
+else
+  fail "CHANGELOG.md has no section for package.json version $pkg_version"
+fi
+if [[ "$(node -p "require('./manifest.json').version")" == "$pkg_version" ]]; then
+  pass "manifest.json version matches package.json ($pkg_version)"
+else
+  fail "manifest.json version does not match package.json ($pkg_version)"
+fi
+
 # 8. The package script builds a ZIP with the expected layout.
 if command -v zip >/dev/null && command -v unzip >/dev/null; then
   # Capture the listing first: piping unzip into grep -q under pipefail can
