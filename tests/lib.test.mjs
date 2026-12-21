@@ -113,3 +113,56 @@ test("parity: manifest.json matches the extension's tools and labels", () => {
   assert.deepEqual(Object.keys(manifest.labels).sort(), Object.values(L.LABELS).sort());
   assert.equal(manifest.configuration.repository.default, "");
 });
+
+test("parity: leadership-work Claude and Copilot skills share stages and rules", () => {
+  const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
+  const claude = read("../skills/leadership-work/SKILL.md");
+  const copilot = read("../.github/skills/leadership-work/SKILL.md");
+  const prompt = read("../.github/prompts/leadership-work.prompt.md");
+  const headings = (s) => [...s.matchAll(/^#{1,3} .+$/gm)].map((m) => m[0]);
+  const section = (s, h) => {
+    const start = s.indexOf(`## ${h}\n`);
+    assert.ok(start >= 0, `missing section ${h}`);
+    const next = s.indexOf("\n## ", start + 1);
+    return s.slice(start, next < 0 ? undefined : next).trim();
+  };
+  for (const s of [claude, copilot]) {
+    assert.match(s, /^---\nname: leadership-work\ndescription: .+\n---/);
+    for (const h of ["Stage 1: Turn the task into a prompt", "Stage 2: Plan", "Stage 3: Execute and deliver", "Routing", "Rules"]) {
+      assert.ok(s.includes(`## ${h}\n`), `heading ${h}`);
+    }
+  }
+  assert.deepEqual(headings(copilot), headings(claude), "same heading structure");
+  for (const h of ["Stage 2: Plan", "Stage 3: Execute and deliver", "Rules"]) {
+    assert.equal(section(copilot, h), section(claude, h), `section ${h} identical`);
+  }
+  assert.ok(prompt.includes(".github/skills/leadership-work/SKILL.md"), "prompt points at the Copilot skill");
+  assert.match(prompt, /^---\n[\s\S]*agent: agent[\s\S]*---/);
+});
+
+test("parity: leadership-work Stage 0 project resolution matches on both platforms", () => {
+  const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
+  const claude = read("../skills/leadership-work/SKILL.md");
+  const copilot = read("../.github/skills/leadership-work/SKILL.md");
+  const prompt = read("../.github/prompts/leadership-work.prompt.md");
+  const stage0 = (s) => {
+    const start = s.indexOf("## Stage 0: Resolve the project\n");
+    assert.ok(start >= 0, "missing Stage 0");
+    return s.slice(start, s.indexOf("\n## ", start + 1)).trim();
+  };
+  assert.equal(stage0(copilot), stage0(claude), "Stage 0 identical");
+  for (const s of [claude, copilot]) {
+    assert.ok(s.indexOf("## Stage 0") < s.indexOf("## Stage 1"), "Stage 0 before Stage 1");
+    assert.ok(s.includes("Project: … (how it was chosen)"), "output template names the project");
+    for (const k of ["LEADERSHIP_WORK_PROJECTS", "LEADERSHIP_WORK_PROJECT`", "~/.config/leadership-work/projects.yml", "Never fall back silently"]) {
+      assert.ok(s.includes(k), `mentions ${k}`);
+    }
+  }
+  const yClaude = read("../skills/leadership-work/references/projects.example.yml");
+  const yCopilot = read("../.github/skills/leadership-work/references/projects.example.yml");
+  assert.equal(yCopilot, yClaude, "projects.example.yml identical");
+  assert.match(yClaude, /^projects:$/m);
+  assert.match(yClaude, /^\s+schedules: \[/m);
+  assert.ok(prompt.includes("${input:project:"), "prompt has a project input");
+  assert.ok(/Stage 0/.test(prompt), "prompt mentions Stage 0");
+});

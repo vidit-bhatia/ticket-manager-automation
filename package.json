@@ -10,6 +10,7 @@
     "stage2": "bash scripts/stage2-pr-creation.sh",
     "stage3": "bash scripts/stage3-deploy.sh",
     "package:claude-skill": "bash scripts/package-claude-skill.sh",
+    "package:leadership-skill": "bash scripts/package-claude-skill.sh leadership-work",
     "sync:skills": "bash scripts/sync-skills.sh"
   },
   "keywords": [
@@ -23,7 +24,7 @@
     "testing"
   ],
   "author": "Vidit Bhatia",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "repository": {
     "type": "git",
     "url": "https://github.com/vidit-bhatia/ticket-manager-automation.git"
@@ -33,7 +34,7 @@
   },
   "homepage": "https://github.com/vidit-bhatia/ticket-manager-automation#readme",
   "engines": {
-    "node": ">=16.0.0"
+    "node": ">=18.0.0"
   },
   "dependencies": {},
   "devDependencies": {},
