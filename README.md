@@ -258,6 +258,34 @@ leadership-work:
 - **Parity rule:** the Claude and Copilot versions must stay at parity. For leadership-work, `.github/skills/leadership-work/SKILL.md` must keep the same headings as `skills/leadership-work/SKILL.md`, with identical Stage 0, Stage 2, Stage 3 and Rules sections and an identical `references/projects.example.yml`. Only the Stage 1 source wording and the Routing section may differ, to fit each platform. For ticket-manager, `tests/lib.test.mjs` checks that `SKILL.md`, `manifest.json` and the extension share the approval text, query, branch names, labels and deploy rules. Change both sides in the same PR.
 - Packaging: `npm run package:claude-skill` and `npm run package:leadership-skill` write to `dist/`. Do not commit `dist/`.
 
+## Updating the skills
+
+`scripts/update-skills.sh` (`npm run update-skills`) refreshes the installed copies of the skills on this machine. By default it updates both Claude Code (`~/.claude/skills/<name>`) and Copilot personal skills (`~/.copilot/skills/<name>`).
+
+```bash
+npm run update-skills -- --dry-run                 # show what would change; change nothing
+npm run update-skills                              # git pull --ff-only, sync, copy to ~/.claude and ~/.copilot
+npm run update-skills -- --link                    # symlink instead, so a later `git pull` is enough
+npm run update-skills -- --claude --skill ticket-manager
+npm run update-skills -- --copilot-repo ~/code/app # write .github/skills and .github/prompts into another repo
+npm run update-skills -- --from release            # install the latest GitHub release (checksums verified)
+npm run update-skills -- --from release --version v1.1.0
+```
+
+- **Sources:** `--from repo` (the default) refuses to run if this checkout has uncommitted changes. It then pulls, runs `scripts/sync-skills.sh` and installs. `--from release` downloads the release assets with `gh`, checks them against `SHA256SUMS.txt`, and installs. If there are no releases yet, it says so; use `--from repo`.
+- **Targets:** `--claude`, `--copilot-user` and `--copilot-repo PATH` (repeatable). Both platforms get the same set of skills. Copilot gets the Copilot version of a skill where one exists (`.github/skills/<name>`), and the Claude version otherwise. `--copilot-repo` only writes files: it prints the `git add/commit/push` commands for you to run, and it always copies, because a committed symlink would break for others.
+- **Safety:** before replacing an installed copy, the script backs it up to `~/.cache/skill-backups/<name>-<timestamp>/`. It prints the changed files and `old -> new` version for each target. Each copied skill gets a `VERSION` file (package version + git sha, or the release tag).
+- **Not covered:** skills uploaded to Claude Desktop / claude.ai, and schedules that have skill text pasted into their prompt. The script prints a reminder for both.
+
+### Do updates reach my schedules?
+
+- **Schedules that invoke a skill by name pick up the update.** This covers prompts such as `/ticket-manager`, "use the ticket-manager skill", or `claude -p "Use the leadership-work skill: …"`. Each run is a new session that loads the installed skill from disk when it starts. After you update the installed copy, every such schedule uses the new version on its next run. A run already in progress keeps the version it loaded.
+- **Schedules with the skill's text pasted into the prompt do not.** That text is a frozen copy. Change those prompts to invoke the skill by name.
+- **Claude Desktop / claude.ai:** uploaded skills belong to your account, not to one machine or one schedule. Upload the new ZIP once (`npm run package:claude-skill` or `npm run package:leadership-skill`, then Settings → Capabilities → Skills). Every chat and scheduled task in that account then uses it.
+- **Claude Code:** schedules and `claude -p` cron jobs load the personal copy in `~/.claude/skills/<name>` (every project) and the project copy in `<repo>/.claude/skills/<name>` (that repo only). Update the copy the schedule's working folder sees. If both exist, update both, or remove one, so you know which one runs.
+- **GitHub Copilot:** repository skills live in each repository's `.github/skills/`, so each repo needs its own update and commit (`--copilot-repo PATH`). Copilot automations and the cloud agent run on GitHub and read the repository's copy. For Copilot CLI and IDEs on this machine, `~/.copilot/skills/<name>` is one shared copy for all repos. GitHub's docs say personal skills do not apply to GitHub Actions–based sessions.
+- **`--link`:** with symlinks into this checkout, a `git pull` here updates every Claude Code and Copilot schedule on this machine that loads `~/.claude/skills` or `~/.copilot/skills`.
+
 ## 8. Troubleshooting
 
 | Symptom | Fix |
