@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Build the versioned release assets in dist/release/:
 #   ticket-manager-vX.Y.Z.skill.zip, leadership-work-vX.Y.Z.skill.zip,
-#   copilot-skills-vX.Y.Z.zip (.github/skills + .github/prompts), SHA256SUMS.txt
+#   copilot-skills-vX.Y.Z.zip (.github/skills, .github/prompts, .github/extensions),
+#   update-skills.sh (installer), SHA256SUMS.txt
 # Usage: build-release.sh [X.Y.Z]   (default: version in package.json)
 set -euo pipefail
 
@@ -20,14 +21,15 @@ for skill in ticket-manager leadership-work; do
   mv "dist/$skill.skill.zip" "$OUT/$skill-v$VERSION.skill.zip"
 done
 
-zip -q -r "$OUT/copilot-skills-v$VERSION.zip" .github/skills .github/prompts
+zip -q -r "$OUT/copilot-skills-v$VERSION.zip" .github/skills .github/prompts .github/extensions
+cp scripts/update-skills.sh "$OUT/update-skills.sh"
 
 (
   cd "$OUT"
   if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum -- *.zip > SHA256SUMS.txt
+    sha256sum -- *.zip update-skills.sh > SHA256SUMS.txt
   else
-    shasum -a 256 -- *.zip > SHA256SUMS.txt
+    shasum -a 256 -- *.zip update-skills.sh > SHA256SUMS.txt
   fi
 )
 

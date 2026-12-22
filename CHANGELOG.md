@@ -9,12 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `TICKET_MANAGER_SPEED` setting for tickets per run per day (#5).
+- `scripts/update-skills.sh` (`npm run update-skills`) to install or update both skills for Claude Code and GitHub Copilot, with backups, a `VERSION` file, `--dry-run` and `--link`.
+- Standalone install from a release: `update-skills.sh` is attached to each release and covered by `SHA256SUMS.txt`, and outside a clone it downloads and verifies the release without cloning the repository.
+- The Copilot bundle (`copilot-skills-vX.Y.Z.zip`) now includes the ticket-manager extension, installed per repository with `--copilot-repo`.
+
+### Changed
+
+- The README leads with installing from a release. Developing and deploying from a local clone, and cutting releases, moved to `CONTRIBUTING.md`.
 
 ## [1.1.0] - 2026-12-20
 
 ### Added
 
+- `TICKET_MANAGER_SPEED` setting for tickets per run per day (#5).
 - `leadership-work` skill for Claude (`skills/leadership-work/`) and GitHub Copilot (`.github/skills/leadership-work/`, `.github/prompts/leadership-work.prompt.md`), running Prompt → Plan → Execute.
 - Stage 0 project resolution for `leadership-work`, with a `leadership-projects.yml` registry, schedule bindings, and a stop-and-report rule for unattended runs.
 - `npm run package:leadership-skill` and versioned release ZIPs for both Claude skills and the Copilot skills.

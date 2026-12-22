@@ -92,4 +92,4 @@ jobs:
             --verify-tag \
             --title "$TAG" \
             --notes-file "$RUNNER_TEMP/release-notes.md" \
-            dist/release/*.zip dist/release/SHA256SUMS.txt
+            dist/release/*.zip dist/release/update-skills.sh dist/release/SHA256SUMS.txt
