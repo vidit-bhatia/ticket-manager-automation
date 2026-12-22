@@ -55,11 +55,11 @@ for ext in .github/extensions/ticket-manager-automation/*.mjs; do
 done
 
 # 7. Unit tests for the Copilot extension logic, plus Claude/Copilot parity checks.
-if node --test tests/ >/tmp/tm-node-test.$$ 2>&1; then
-  pass "node --test tests/ ($(grep -c '^ok ' /tmp/tm-node-test.$$) tests, incl. Claude/Copilot parity)"
+if node --test tests/*.test.mjs >/tmp/tm-node-test.$$ 2>&1; then
+  pass "node --test tests/*.test.mjs ($(grep -c '^ok ' /tmp/tm-node-test.$$) tests, incl. Claude/Copilot parity)"
 else
   cat /tmp/tm-node-test.$$
-  fail "node --test tests/"
+  fail "node --test tests/*.test.mjs"
 fi
 rm -f /tmp/tm-node-test.$$
 
