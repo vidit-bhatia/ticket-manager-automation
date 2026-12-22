@@ -5,103 +5,113 @@ This repository ships two AI skills, each for Claude and for GitHub Copilot:
 - **ticket-manager** picks one GitHub issue, posts an implementation plan, waits for an exact human `approved` comment, then opens a test PR before the implementation PR, merges only when every gate passes, runs dev E2E tests, and reports verified results.
 - **leadership-work** handles non-code leadership and management work, such as status reports, weekly updates, briefs, analyses, decks and memos. Each run first resolves which project the work belongs to (Stage 0). It then turns the request into a precise prompt, makes a plan, and executes and delivers. It is safe to run on a schedule.
 
-This README is the authoritative setup and operating guide. The files under `docs/` add background and detail. Where they disagree with this README, this README wins.
+This README covers installing, updating, configuring and running the skills from a **published release**, with no clone needed. To change the skills, run them from a local clone, or cut a release, see [CONTRIBUTING.md](CONTRIBUTING.md#develop-and-deploy-from-a-local-clone). The files under `docs/` add background; where they disagree with this README, this README wins.
 
-## 1. What's in this repo
+## 1. What's in a release
+
+Each [GitHub release](https://github.com/vidit-bhatia/ticket-manager-automation/releases) has these assets:
+
+| Asset | Use it for |
+|---|---|
+| `update-skills.sh` | Installer and updater for Claude Code and GitHub Copilot (see below) |
+| `ticket-manager-vX.Y.Z.skill.zip` | ticket-manager for Claude (Claude Code folder, or upload to Claude Desktop / claude.ai) |
+| `leadership-work-vX.Y.Z.skill.zip` | leadership-work for Claude |
+| `copilot-skills-vX.Y.Z.zip` | Copilot files: `.github/skills/leadership-work/`, `.github/prompts/leadership-work.prompt.md` and the ticket-manager Copilot extension `.github/extensions/ticket-manager-automation/` |
+| `SHA256SUMS.txt` | SHA-256 checksums of all of the above |
+
+How each skill runs on each platform:
 
 | Skill | Claude Code | Claude Desktop / claude.ai | GitHub Copilot |
 |---|---|---|---|
-| ticket-manager | `.claude/skills/ticket-manager/` (synced from `skills/ticket-manager/`) | `dist/ticket-manager.skill.zip`, built from `skills/ticket-manager/` | `.github/extensions/ticket-manager-automation/` (`extension.mjs` + `lib.mjs`), plus the daily automation prompts in `docs/AUTOMATION_PROMPTS.md` |
-| leadership-work | `.claude/skills/leadership-work/` (synced from `skills/leadership-work/`) | `dist/leadership-work.skill.zip`, built from `skills/leadership-work/` | `.github/skills/leadership-work/` (`SKILL.md` + `references/`), plus the prompt file `.github/prompts/leadership-work.prompt.md` |
+| ticket-manager | skill in `~/.claude/skills/ticket-manager/` | uploaded `.skill.zip` | extension in `<repo>/.github/extensions/ticket-manager-automation/` (per repository) |
+| leadership-work | skill in `~/.claude/skills/leadership-work/` | uploaded `.skill.zip` | skill in `~/.copilot/skills/leadership-work/` (personal) or `<repo>/.github/skills/leadership-work/` + prompt file |
 
-Other paths:
+`update-skills.sh` and the ticket-manager extension in the Copilot bundle ship from the first release after v1.1.0. With v1.1.0, download the ZIPs by hand (steps below) or use a clone.
 
-| Path | What it is |
-|---|---|
-| `skills/<name>/` | Canonical Claude skill sources. Edit these only. |
-| `skills/ticket-manager/references/workflow.md` | ticket-manager state machine, evidence rules and report template |
-| `skills/leadership-work/references/projects.example.yml` | Example project registry for leadership-work (also under `.github/skills/leadership-work/references/`) |
-| `scripts/sync-skills.sh` | Copies `skills/*` into `.claude/skills/*` |
-| `scripts/package-claude-skill.sh` | Builds `dist/<name>.skill.zip` for Claude Desktop / claude.ai |
-| `scripts/test-automation.sh` | `npm test`: static checks, unit tests, parity checks and packaging checks |
-| `scripts/stage1-daily-planning.sh`, `stage2-pr-creation.sh`, `stage3-deploy.sh`, `setup-automation.sh` | Optional shell scripts for the ticket workflow |
-| `manifest.json` | Copilot extension manifest (tools, labels, configuration) |
-| `tests/lib.test.mjs` | Unit tests and Claude/Copilot parity tests |
+## 2. Install from a release (recommended)
 
-## 2. Prerequisites
+### Prerequisites
 
-**All platforms (to build, test or package from this repo):** `git`, Node.js 18 or later (for `node --test`), and `zip`/`unzip` for packaging.
+- **Claude Code:** Claude Code installed and signed in. For ticket-manager, also an authenticated GitHub CLI (`gh auth status`). Optionally install the gstack Claude skills (`/ship`, `/review`, `/land-and-deploy`, `/plan-eng-review`). Without them the skill falls back to plain `git` and `gh`.
+- **Claude Desktop / claude.ai:** a plan with Skills, and **Code execution and file creation** turned on in **Settings → Capabilities**. For ticket-manager, also a GitHub connector or MCP server. For leadership-work, the connectors your sources need.
+- **GitHub Copilot:** a Copilot plan and a surface that supports agent skills: the Copilot app, Copilot CLI, the cloud agent, or agent mode in VS Code, Visual Studio or JetBrains ([About agent skills](https://docs.github.com/en/copilot/concepts/agents/about-agent-skills)). For ticket-manager automation, admin rights on the target repository.
+- **The installer:** `bash`, `unzip`, and either `gh` (signed in) or `curl`.
 
-**Claude Code**
-- Claude Code installed and signed in.
-- For ticket-manager: an authenticated GitHub CLI (`gh auth status`), and optionally the gstack Claude skills (`/ship`, `/review`, `/land-and-deploy`, `/plan-eng-review`) in `~/.claude/skills/`. gstack is a set of Claude Code skills, not a shell command. Without it, the skill falls back to plain `git` and `gh`.
-- For leadership-work: whichever connectors your sources need (for example Google Drive, Gmail, Calendar, Jira or Confluence).
+### Claude Code (and Copilot personal skills)
 
-**Claude Desktop / claude.ai**
-- A plan with Skills enabled, and code execution turned on in **Settings → Capabilities** (custom skills need it).
-- For ticket-manager: a GitHub connector or MCP server, or code execution with GitHub access. The ZIP contains instructions only. It has no GitHub client.
-- For leadership-work: the connectors for your sources and destinations.
+Download the installer from the latest release and run it. It downloads that release, verifies every file against `SHA256SUMS.txt`, and installs:
 
-**GitHub Copilot**
-- A Copilot plan that supports agent skills. GitHub lists the Copilot app, Copilot CLI, Copilot cloud agent and agent mode in VS Code, Visual Studio and JetBrains IDEs; IDE support depends on version (see [About agent skills](https://docs.github.com/en/copilot/concepts/agents/about-agent-skills)).
-- For the prompt file: VS Code with Copilot Chat.
-- For ticket-manager automation: repository admin rights to create labels and automations, and `gh` if you use the shell scripts.
-
-## 3. Install
-
-Clone the repository first:
+- both skills into `~/.claude/skills/`;
+- the Copilot version of leadership-work into `~/.copilot/skills/`.
 
 ```bash
-git clone https://github.com/vidit-bhatia/ticket-manager-automation.git
-cd ticket-manager-automation
+gh release download --repo vidit-bhatia/ticket-manager-automation --pattern update-skills.sh --clobber
+bash update-skills.sh --dry-run   # optional: see what would change
+bash update-skills.sh
 ```
 
-### Claude Code
+Without `gh`, use `curl` and check the installer yourself before running it:
 
-- **In this repository:** nothing to install. Claude Code loads the project skills in `.claude/skills/ticket-manager/` and `.claude/skills/leadership-work/` when you start `claude` here.
-- **In every project (personal skills):** copy the canonical folders to your user skill directory:
+```bash
+base=https://github.com/vidit-bhatia/ticket-manager-automation/releases/latest/download
+curl -fsSLO "$base/update-skills.sh" && curl -fsSLO "$base/SHA256SUMS.txt"
+grep ' update-skills.sh$' SHA256SUMS.txt | shasum -a 256 -c -   # must print "update-skills.sh: OK"
+bash update-skills.sh
+```
 
-  ```bash
-  mkdir -p ~/.claude/skills
-  cp -R skills/ticket-manager skills/leadership-work ~/.claude/skills/
-  ```
+Useful options: `--claude` or `--copilot-user` (only one target), `--skill NAME`, `--version vX.Y.Z`, `--dry-run`. Run `bash update-skills.sh --help` for all of them.
 
-- **In another repository only:** copy the folder into that repository's `.claude/skills/<name>/`.
+Claude Code loads `~/.claude/skills/` in every project. Start `claude` and type `/ticket-manager` or `/leadership-work`, or describe the task.
 
 ### Claude Desktop / claude.ai
 
-1. Build the ZIPs:
+1. From the [latest release](https://github.com/vidit-bhatia/ticket-manager-automation/releases/latest), download `ticket-manager-vX.Y.Z.skill.zip` and/or `leadership-work-vX.Y.Z.skill.zip`, plus `SHA256SUMS.txt`. Optionally check them with `shasum -a 256 -c SHA256SUMS.txt --ignore-missing`.
+2. Upload each ZIP:
+   - **Plugins → Add → Upload plugin** (or claude.ai/plugins); or
+   - **Customize → Skills → + → Create skill → Upload a skill**, if your account still shows Customize.
 
-   ```bash
-   npm run package:claude-skill        # dist/ticket-manager.skill.zip
-   npm run package:leadership-skill    # dist/leadership-work.skill.zip
-   ```
-
-   Each ZIP holds one top-level folder (`ticket-manager/` or `leadership-work/`) with `SKILL.md` and `references/`. `dist/` is git-ignored.
-2. In Claude Desktop or claude.ai, open **Settings → Capabilities**, find **Skills**, choose **Upload skill**, and pick the ZIP.
-3. Turn the skill on. It then appears in your skills list and is available in every conversation in that account, on Desktop and on claude.ai.
+   See Claude's help article [Use skills in Claude](https://support.claude.com/en/articles/12512180-using-skills-in-claude).
+3. Turn the skill on. Uploaded skills belong to your account, so they are available in every chat and scheduled task on Desktop and claude.ai.
 
 ### GitHub Copilot
 
-- **leadership-work in a target repository:** copy both folders into the repository where you want to use it, and commit them:
+- **leadership-work, for yourself in every repository:** run `bash update-skills.sh --copilot-user`. This installs `~/.copilot/skills/leadership-work/`. It is part of the default run above.
+- **Both skills in a repository:** this is what Copilot automations and the cloud agent on GitHub use. Write the files into a local checkout of that repository, then commit and push them yourself:
 
   ```bash
-  TARGET=/path/to/your/repo
-  mkdir -p "$TARGET/.github/skills" "$TARGET/.github/prompts"
-  cp -R .github/skills/leadership-work "$TARGET/.github/skills/"
-  cp .github/prompts/leadership-work.prompt.md "$TARGET/.github/prompts/"
+  bash update-skills.sh --copilot-repo ~/code/your-repo
   ```
 
-  GitHub also reads project skills from `.claude/skills/` and `.agents/skills/`.
-- **leadership-work for yourself in every repository:** GitHub supports personal skills in `~/.copilot/skills/` (or `~/.agents/skills/`):
+  This writes:
+  - `.github/skills/leadership-work/` and `.github/prompts/leadership-work.prompt.md`;
+  - the ticket-manager extension, `.github/extensions/ticket-manager-automation/`.
 
-  ```bash
-  mkdir -p ~/.copilot/skills
-  cp -R .github/skills/leadership-work ~/.copilot/skills/
-  ```
+  The script prints the `git add/commit/push` commands; it never commits.
+- **ticket-manager is a Copilot extension, not a skill.** GitHub documents no personal (user-level) location for extensions, so `--copilot-user` skips it. Install it per repository with `--copilot-repo`. The Claude `SKILL.md` is never installed as a Copilot skill.
+- A personal VS Code prompt file is created with **Chat: New Prompt File** (choose *User profile*). There is no fixed folder to copy into.
 
-  A user-level prompt file is created in VS Code with **Chat: New Prompt File** (choose *User profile*). There is no fixed folder to copy into.
-- **ticket-manager:** Copilot uses the extension in `.github/extensions/ticket-manager-automation/` and the automations described in [Run → Scheduled runs](#scheduled-runs). It is a Copilot extension, not an agent skill and not a Claude skill.
+## 3. Update from a release
+
+Run the same installer again. It replaces each installed copy with the latest release. You can also pin a version:
+
+```bash
+bash update-skills.sh                    # latest release, default targets
+bash update-skills.sh --version v1.2.0   # a specific release
+bash update-skills.sh --copilot-repo ~/code/your-repo
+```
+
+- **Backups and versions:** before replacing a copy, it backs up the old one to `~/.cache/skill-backups/<name>-<timestamp>/`. It prints the changed files and `old -> new` version for each target. Each copied skill gets a `VERSION` file with the release tag.
+- **Safety:** downloads are verified against `SHA256SUMS.txt`, and nothing is installed if a checksum fails.
+- **Not covered:** skills uploaded to Claude Desktop / claude.ai, which you re-upload from the release page, and schedules that have skill text pasted into their prompt. The script prints a reminder for both.
+
+### Do updates reach my schedules?
+
+- **Schedules that invoke a skill by name pick up the update.** This covers prompts such as `/ticket-manager`, "use the ticket-manager skill", or `claude -p "Use the leadership-work skill: …"`. Each run is a new session that loads the installed skill from disk when it starts. After you update the installed copy, every such schedule uses the new version on its next run. A run already in progress keeps the version it loaded.
+- **Schedules with the skill's text pasted into the prompt do not.** That text is a frozen copy. Change those prompts to invoke the skill by name.
+- **Claude Desktop / claude.ai:** uploaded skills belong to your account, not to one machine or one schedule. Upload the new ZIP once, and every chat and scheduled task in that account uses it.
+- **Claude Code:** schedules and `claude -p` cron jobs load the personal copy in `~/.claude/skills/<name>` (every project) and the project copy in `<repo>/.claude/skills/<name>` (that repo only). Update the copy the schedule's working folder sees. If both exist, update both, or remove one, so you know which one runs.
+- **GitHub Copilot:** repository skills and the ticket-manager extension live in each repository's `.github/`, so each repo needs its own update and commit (`--copilot-repo PATH`). Copilot automations and the cloud agent run on GitHub and read the repository's copy. For Copilot CLI and IDEs on this machine, `~/.copilot/skills/<name>` is one shared copy for all repos. GitHub's docs say personal skills do not apply to GitHub Actions–based sessions.
+- **From a clone:** `--link` (see [CONTRIBUTING.md](CONTRIBUTING.md#develop-and-deploy-from-a-local-clone)) makes a `git pull` enough for `~/.claude/skills` and `~/.copilot/skills`.
 
 ## 4. Configure
 
@@ -142,9 +152,9 @@ Examples:
 
   In a Claude scheduled task, set `TICKET_MANAGER_SPEED=3` in the environment or write "speed 3" in the task prompt.
 - GitHub Copilot: set `TICKET_MANAGER_SPEED=3` in the automation's environment, or pass `speed: 3` to the `pick-ticket` tool. The tool parameter wins over the environment variable. `post-plan` checks the same daily limit again before it takes on a new ticket.
-- Shell script: `OWNER=owner REPO=repo TICKET_MANAGER_SPEED=3 bash scripts/stage1-daily-planning.sh`.
+- Shell script (from a clone): `OWNER=owner REPO=repo TICKET_MANAGER_SPEED=3 bash scripts/stage1-daily-planning.sh`.
 
-Create the workflow labels once per target repository with `bash scripts/setup-automation.sh OWNER REPO`. The stage shell scripts read `OWNER` and `REPO` (not `TICKET_MANAGER_REPO`), for example `OWNER=me REPO=app bash scripts/stage1-daily-planning.sh`.
+From a clone, you can create the workflow labels once per target repository with `bash scripts/setup-automation.sh OWNER REPO`. The stage shell scripts read `OWNER` and `REPO` (not `TICKET_MANAGER_REPO`), for example `OWNER=me REPO=app bash scripts/stage1-daily-planning.sh`.
 
 ### leadership-work: the project registry
 
@@ -158,7 +168,7 @@ Start from the example:
 
 ```bash
 mkdir -p ~/.config/leadership-work
-cp skills/leadership-work/references/projects.example.yml ~/.config/leadership-work/projects.yml
+cp ~/.claude/skills/leadership-work/references/projects.example.yml ~/.config/leadership-work/projects.yml
 ```
 
 Fields for each entry under `projects:`:
@@ -267,58 +277,22 @@ leadership-work:
 - Never invents data. Every number is traced to a source or labelled as an estimate.
 - On unattended runs it never guesses the project (see Stage 0).
 
-## 7. Development
-
-- Edit skills only in `skills/<name>/`. Never edit `.claude/skills/` directly.
-- After editing, sync and test:
-
-  ```bash
-  npm run sync:skills
-  npm test
-  ```
-
-- `npm test` runs `scripts/test-automation.sh`. It checks that `.claude/skills` matches `skills/`, frontmatter, script syntax, JSON validity and the extension syntax. It runs the unit tests in `tests/` and builds both ZIPs, checking their layout (including `leadership-work/references/projects.example.yml`).
-- **Parity rule:** the Claude and Copilot versions must stay at parity. For leadership-work, `.github/skills/leadership-work/SKILL.md` must keep the same headings as `skills/leadership-work/SKILL.md`, with identical Stage 0, Stage 2, Stage 3 and Rules sections and an identical `references/projects.example.yml`. Only the Stage 1 source wording and the Routing section may differ, to fit each platform. For ticket-manager, `tests/lib.test.mjs` checks that `SKILL.md`, `manifest.json` and the extension share the approval text, query, branch names, labels and deploy rules. Change both sides in the same PR.
-- Packaging: `npm run package:claude-skill` and `npm run package:leadership-skill` write to `dist/`. Do not commit `dist/`.
-
-## Releases
-
-Releases are versioned with [Semantic Versioning](https://semver.org/), and [CHANGELOG.md](CHANGELOG.md) follows [Keep a Changelog](https://keepachangelog.com/). Each GitHub release has these assets:
-
-| Asset | Contents |
-|---|---|
-| `ticket-manager-vX.Y.Z.skill.zip` | Claude skill ZIP for Claude Desktop / claude.ai |
-| `leadership-work-vX.Y.Z.skill.zip` | Claude skill ZIP for Claude Desktop / claude.ai |
-| `copilot-skills-vX.Y.Z.zip` | `.github/skills/` and `.github/prompts/`, ready to unzip into a repository root |
-| `SHA256SUMS.txt` | SHA-256 checksums of the ZIPs (`sha256sum -c SHA256SUMS.txt`) |
-
-CI (`.github/workflows/ci.yml`) runs `npm test` on every pull request and on every push to `main`.
-
-To cut a release:
-
-1. Add entries under `## [Unreleased]` in `CHANGELOG.md` as you merge changes.
-2. On a branch, run `bash scripts/release.sh X.Y.Z`. It bumps the version in `package.json` and `manifest.json`, moves the Unreleased entries into a dated `X.Y.Z` section, runs `npm test`, and commits `Release vX.Y.Z`. It does not tag or push. It prints the commands for that.
-3. Merge that commit to `main`, then either:
-   - push the tag: `git tag vX.Y.Z <merge-commit>` and `git push origin vX.Y.Z`; or
-   - run **Actions → Release → Run workflow** on `main` with version `X.Y.Z`, which creates and pushes the tag for you.
-
-The release workflow (`.github/workflows/release.yml`) checks that the tag equals `v` plus the `package.json` version and that `CHANGELOG.md` has that section. It then runs `npm test`, builds the assets with `scripts/build-release.sh`, and publishes the release with `gh release create`, using the changelog section as release notes. Only that job has `contents: write`, and it uses no third-party release actions. To build the assets locally, run `bash scripts/build-release.sh`; they land in `dist/release/`.
-
-## 8. Troubleshooting
+## 7. Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| `npm test` says a Claude Code skill "has drifted" | Run `npm run sync:skills` and commit the result. |
-| A parity test fails | You changed one platform's copy. Make the same change in the other (see the parity rule). |
 | The skill does not show up in Claude Code | Check that `SKILL.md` is at `.claude/skills/<name>/SKILL.md` or `~/.claude/skills/<name>/SKILL.md`, and restart `claude`. |
-| The ZIP upload is rejected in Claude Desktop | Turn on code execution in **Settings → Capabilities**, and rebuild the ZIP with the npm script so it has one top-level folder. |
+| The ZIP upload is rejected in Claude Desktop | Turn on **Code execution and file creation** in **Settings → Capabilities**, and upload the `.skill.zip` from the release as it is (one top-level folder). |
+| `update-skills.sh` says "checksum verification failed" | The download is incomplete or changed. Delete it and download again. Nothing was installed. |
+| `update-skills.sh` says there are no releases, or a release has no Copilot extension | Use a newer release, or install from a clone (see [CONTRIBUTING.md](CONTRIBUTING.md)). |
+| Copilot does not see ticket-manager | It is an extension. Install it per repository with `--copilot-repo PATH`, then commit `.github/extensions/ticket-manager-automation/`. |
 | Copilot ignores leadership-work | Check that the folder is at `.github/skills/leadership-work/` in the repository you have open (or `~/.copilot/skills/`), and that your Copilot surface supports agent skills. |
 | leadership-work stops with "needs project" | Add `project: <name>` to the prompt, set `LEADERSHIP_WORK_PROJECT`, or add the schedule's name to the project's `schedules:` list. Check that the registry is in one of the three lookup locations. |
 | leadership-work says the project is not reachable | Create or clone the folder in `path`/`repo`, or connect the missing connector. |
 | ticket-manager finds no tickets | Label an issue `ready-to-plan`, or adjust `TICKET_MANAGER_QUERY`. |
 | ticket-manager will not create PRs | The `approved` comment must be a separate human comment, exactly `approved`, posted after the latest plan. |
-| `gh` errors | Run `gh auth status` and `gh auth login`. |
+| `gh` errors | Run `gh auth status` and `gh auth login`, or use the `curl` steps. |
 
-## 9. License
+## 8. License
 
 Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

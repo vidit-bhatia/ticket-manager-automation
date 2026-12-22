@@ -98,6 +98,19 @@ if command -v zip >/dev/null && command -v unzip >/dev/null; then
     echo "$out"
     fail "package-claude-skill.sh leadership-work failed or ZIP layout is wrong"
   fi
+  # Release bundle: Copilot ZIP carries the ticket-manager extension; installer is an asset.
+  if out="$(bash scripts/build-release.sh 0.0.0 2>&1)" \
+    && listing="$(unzip -l dist/release/copilot-skills-v0.0.0.zip)" \
+    && [[ "$listing" == *'.github/extensions/ticket-manager-automation/extension.mjs'* ]] \
+    && [[ "$listing" == *'.github/extensions/ticket-manager-automation/lib.mjs'* ]] \
+    && [[ "$listing" == *'.github/skills/leadership-work/SKILL.md'* ]] \
+    && [[ -f dist/release/update-skills.sh ]] \
+    && grep -q ' update-skills.sh$' dist/release/SHA256SUMS.txt; then
+    pass "build-release.sh bundles the Copilot extension and update-skills.sh with checksums"
+  else
+    echo "$out"
+    fail "build-release.sh release bundle is incomplete"
+  fi
 else
   echo "SKIP  zip/unzip not installed; packaging not tested"
 fi
