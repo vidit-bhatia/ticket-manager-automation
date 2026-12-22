@@ -55,13 +55,26 @@ for ext in .github/extensions/ticket-manager-automation/*.mjs; do
 done
 
 # 7. Unit tests for the Copilot extension logic, plus Claude/Copilot parity checks.
-if node --test tests/ >/tmp/tm-node-test.$$ 2>&1; then
-  pass "node --test tests/ ($(grep -c '^ok ' /tmp/tm-node-test.$$) tests, incl. Claude/Copilot parity)"
+if node --test tests/*.test.mjs >/tmp/tm-node-test.$$ 2>&1; then
+  pass "node --test tests/*.test.mjs ($(grep -c '^ok ' /tmp/tm-node-test.$$) tests, incl. Claude/Copilot parity)"
 else
   cat /tmp/tm-node-test.$$
-  fail "node --test tests/"
+  fail "node --test tests/*.test.mjs"
 fi
 rm -f /tmp/tm-node-test.$$
+
+# 8a. CHANGELOG.md has a section for the package.json version.
+pkg_version="$(node -p "require('./package.json').version")"
+if bash scripts/changelog-section.sh "$pkg_version" >/dev/null 2>&1; then
+  pass "CHANGELOG.md has entries for $pkg_version"
+else
+  fail "CHANGELOG.md has no section for package.json version $pkg_version"
+fi
+if [[ "$(node -p "require('./manifest.json').version")" == "$pkg_version" ]]; then
+  pass "manifest.json version matches package.json ($pkg_version)"
+else
+  fail "manifest.json version does not match package.json ($pkg_version)"
+fi
 
 # 8. The package script builds a ZIP with the expected layout.
 if command -v zip >/dev/null && command -v unzip >/dev/null; then
