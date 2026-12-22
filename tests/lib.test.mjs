@@ -166,3 +166,85 @@ test("parity: leadership-work Stage 0 project resolution matches on both platfor
   assert.ok(prompt.includes("${input:project:"), "prompt has a project input");
   assert.ok(/Stage 0/.test(prompt), "prompt mentions Stage 0");
 });
+
+test("speed: default 1, accepts 1-10, rejects 0, negatives, decimals, text and values above the cap", () => {
+  assert.equal(L.DEFAULT_SPEED, 1);
+  assert.equal(L.MAX_SPEED, 10);
+  assert.equal(L.parseSpeed(undefined), 1);
+  assert.equal(L.parseSpeed(""), 1);
+  assert.equal(L.parseSpeed("3"), 3);
+  assert.equal(L.parseSpeed(" 2 "), 2);
+  assert.equal(L.parseSpeed(10), 10);
+  for (const bad of [0, "0", -1, "-1", 1.5, "1.5", "abc", "2x", 11, "11", NaN]) {
+    assert.throws(() => L.parseSpeed(bad), /TICKET_MANAGER_SPEED must be a whole number from 1 to 10/, String(bad));
+  }
+  assert.throws(() => L.parseSpeed(11), /above the maximum of 10/);
+  assert.equal(L.resolveConfig({}, { TICKET_MANAGER_REPO: "a/b" }).speed, 1);
+  assert.equal(L.resolveConfig({}, { TICKET_MANAGER_REPO: "a/b", TICKET_MANAGER_SPEED: "4" }).speed, 4);
+  assert.equal(L.resolveConfig({ speed: 2 }, { TICKET_MANAGER_REPO: "a/b", TICKET_MANAGER_SPEED: "4" }).speed, 2, "tool param wins");
+  assert.throws(() => L.resolveConfig({}, { TICKET_MANAGER_REPO: "a/b", TICKET_MANAGER_SPEED: "0" }), /must be a whole number/);
+});
+
+test("speed: picks min(speed - pickedToday, available) in query order, skipping in-flight issues", () => {
+  const issues = [
+    { number: 1, labels: [{ name: L.LABELS.awaiting }] },
+    { number: 2, labels: [] },
+    { number: 3, labels: [] },
+    { number: 4, labels: [{ name: L.LABELS.deployed }] },
+    { number: 5, labels: [] },
+  ];
+  const p = L.planPick({ issues, speed: 3, pickedToday: 1 });
+  assert.deepEqual(p.tickets.map((t) => t.number), [2, 3]);
+  assert.equal(p.remaining, 2);
+  assert.equal(p.report, "speed: picked 2 of 3 (1 already picked today)");
+  const all = L.planPick({ issues, speed: 10, pickedToday: 0 });
+  assert.deepEqual(all.tickets.map((t) => t.number), [2, 3, 5], "fewer available than speed");
+  assert.equal(all.report, "speed: picked 3 of 10 (0 already picked today)");
+  assert.deepEqual(L.planPick({ issues, speed: 1, pickedToday: 0 }).tickets.map((t) => t.number), [2], "default speed keeps one-ticket behaviour");
+});
+
+test("speed: nothing is picked once the daily limit is reached", () => {
+  for (const pickedToday of [3, 4]) {
+    const p = L.planPick({ issues: [{ number: 9, labels: [] }], speed: 3, pickedToday });
+    assert.equal(p.limitReached, true);
+    assert.deepEqual(p.tickets, []);
+    assert.equal(p.report, `daily speed limit reached (${pickedToday}/3)`);
+  }
+});
+
+test("speed: tickets picked today are counted by awaiting label events on the UTC day", () => {
+  const now = new Date("2026-12-21T10:00:00Z");
+  const labeled = (name, at) => ({ event: "labeled", label: { name }, created_at: at });
+  const picked = L.ticketsPickedToday({
+    1: [labeled(L.LABELS.awaiting, "2026-12-21T00:00:01Z")],
+    2: [labeled(L.LABELS.awaiting, "2026-12-20T23:59:59Z")],
+    3: [labeled(L.LABELS.approved, "2026-12-21T09:00:00Z")],
+    4: [{ event: "unlabeled", label: { name: L.LABELS.awaiting }, created_at: "2026-12-21T09:00:00Z" }],
+    5: [labeled(L.LABELS.awaiting, "2026-12-19T08:00:00Z"), labeled(L.LABELS.awaiting, "2026-12-21T08:00:00Z")],
+  }, now);
+  assert.deepEqual(picked.sort(), [1, 5]);
+  assert.equal(L.SPEED_TIMEZONE, "UTC");
+});
+
+test("parity: speed setting matches across the Claude skill, Copilot extension and manifest", () => {
+  const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
+  const skill = read("../skills/ticket-manager/SKILL.md");
+  const workflow = read("../skills/ticket-manager/references/workflow.md");
+  const lib = read("../.github/extensions/ticket-manager-automation/lib.mjs");
+  const ext = read("../.github/extensions/ticket-manager-automation/extension.mjs");
+  const manifest = JSON.parse(read("../manifest.json"));
+  assert.ok(skill.includes(`\`TICKET_MANAGER_SPEED\`: maximum number of new tickets one run picks up per day (default \`${L.DEFAULT_SPEED}\`, maximum \`${L.MAX_SPEED}\`)`), "skill config line");
+  assert.ok(lib.includes("env.TICKET_MANAGER_SPEED"), "Copilot reads TICKET_MANAGER_SPEED");
+  assert.ok(/speed:\s*\{ type: "integer"/.test(ext), "pick-ticket has a speed parameter");
+  assert.deepEqual(
+    { type: manifest.configuration.speed.type, default: manifest.configuration.speed.default, minimum: manifest.configuration.speed.minimum, maximum: manifest.configuration.speed.maximum },
+    { type: "integer", default: L.DEFAULT_SPEED, minimum: 1, maximum: L.MAX_SPEED });
+  for (const doc of [skill, workflow]) {
+    assert.ok(doc.includes("UTC"), "UTC day");
+    assert.ok(doc.includes("daily speed limit reached (N/N)"), "limit wording");
+  }
+  assert.ok(skill.includes("speed: picked X of SPEED (Y already picked today)"), "report line");
+  assert.equal(L.speedReportLine(1, 2, 0), "speed: picked 1 of 2 (0 already picked today)");
+  assert.equal(L.speedLimitLine(2, 2), "daily speed limit reached (2/2)");
+  assert.ok(/Speed never batches approvals/.test(skill), "approvals stay per ticket");
+});

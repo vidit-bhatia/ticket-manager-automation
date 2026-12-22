@@ -10,7 +10,17 @@ Run issue search once per invocation:
 repo:<owner>/<repo> <TICKET_MANAGER_QUERY>
 ```
 
-Select at most one open issue. Exclude issues already associated with a plan or active PR unless the user explicitly resumes that ticket.
+Select up to `TICKET_MANAGER_SPEED` open issues (default 1, maximum 10) per run per day, in the search's result order. Exclude issues already associated with a plan or active PR unless the user explicitly resumes that ticket.
+
+Daily limit, in UTC calendar days:
+
+1. Count `already_picked_today`: issues whose `awaiting-plan-approval` label event has a `created_at` on today's UTC date.
+2. `remaining = TICKET_MANAGER_SPEED - already_picked_today`. If `remaining <= 0`, select nothing and report `daily speed limit reached (N/N)`.
+3. Otherwise select at most `remaining` issues. Recount before posting each plan.
+
+An invalid speed (0, negative, non-integer, text, or above 10) is a configuration error: report it and select nothing.
+
+Every selected ticket goes through stages 2 to 7 on its own: its own plan comment, its own separate human approval, and its own PRs. Speed changes only how many tickets enter stage 2 per day.
 
 ### 2. Plan
 
@@ -44,6 +54,8 @@ Capture merge command/API call, exit status, merge SHA when returned, and deleti
 
 ```markdown
 ## Ticket Manager Report
+- Tickets picked this run (number, title, plan comment):
+- Speed: `speed: picked X of SPEED (Y already picked today)` or `daily speed limit reached (N/N)`
 - Ticket:
 - Plan comment:
 - Human approval:

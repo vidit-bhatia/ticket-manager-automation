@@ -36,16 +36,19 @@ You are a junior software engineer acting as the primary ticket management agent
 ### Configuration
 Repository: {owner}/{repo}
 Query Filter: {query_filter}
+Speed: {speed} (max new tickets per day, TICKET_MANAGER_SPEED, default 1, max 10)
 Time: Daily at {hour_utc}:00 UTC
 
 ### Workflow
 1. Query GitHub issues using the query filter to find unscheduled tickets
-2. Select the FIRST ticket that:
+2. Count the tickets already picked today (issues whose awaiting-plan-approval label was added on today's UTC date).
+   If {speed} minus that count is 0 or less, pick nothing and report "daily speed limit reached (N/N)".
+   Otherwise select, in query order, up to that many tickets that:
    - Matches the query filter
    - Does NOT already have an implementation plan comment
    - Is currently OPEN
    
-3. Generate a comprehensive implementation plan that includes:
+3. For EACH selected ticket, separately, generate a comprehensive implementation plan that includes:
    - **Objective:** Clear statement of what needs to be accomplished
    - **Approach:** High-level strategy for implementation
      - Analysis phase: What needs to be understood
@@ -503,6 +506,7 @@ Feature is validated and can be promoted to production.
 - `{owner}` → Your GitHub org/username
 - `{repo}` → Your repository name
 - `{query_filter}` → Your issue query (e.g., "is:open label:ready-to-plan")
+- `{speed}` → Max new tickets per day, 1-10 (default 1); each ticket still needs its own approval
 - `{hour_utc}` → Hour in UTC (0-23)
 - `{auto_merge_tests}` → true or false
 - `{auto_merge_enabled}` → true or false

@@ -111,6 +111,7 @@ cd ticket-manager-automation
 |---|---|---|
 | Repository (`owner/repo`) | `TICKET_MANAGER_REPO` | none. Always set it; the skill asks if it is missing. |
 | Issue search | `TICKET_MANAGER_QUERY` | `is:open label:ready-to-plan` |
+| Speed: max new tickets per run per day | `TICKET_MANAGER_SPEED` | `1` (whole number, 1 to 10) |
 | Dev E2E command | `TICKET_MANAGER_E2E_CMD` | auto-detected (`test:e2e`, `e2e`, `test:integration`, then `test` scripts; Playwright/Cypress configs; Makefile; CI steps) |
 | Target environment | `TICKET_MANAGER_E2E_ENV` | `dev` |
 | Deployment config file | `DEPLOYMENT_CONFIG_PATH` | auto-detected (deploy workflows, `firebase.json`, `vercel.json`, `fly.toml`, `config/deployment.*`, and others). Skipped with "skipped: no deploy config detected" if none. |
@@ -121,6 +122,27 @@ An explicit variable always wins over auto-detection.
 export TICKET_MANAGER_REPO="owner/repo"
 export TICKET_MANAGER_QUERY="is:open label:ready-to-plan"
 ```
+
+#### Speed (tickets per run per day)
+
+`TICKET_MANAGER_SPEED` sets how many new tickets one scheduled run of ticket-manager may pick up per day. The default is `1`, which picks one ticket per run, as before. The maximum is `10`. `0`, negatives, decimals, text and values above 10 are rejected with a clear error, and nothing is picked.
+
+- **The day is UTC.** Before picking, the skill counts tickets already picked today, meaning issues whose `awaiting-plan-approval` label was added on the current UTC date. It then picks only `speed - already picked today`. If that is zero or less, it picks nothing and reports `daily speed limit reached (N/N)`. So a schedule that runs several times a day still stays within the speed.
+- **Tickets are taken in query order**, skipping issues already in progress.
+- **Each ticket still needs its own approval.** Each picked ticket gets its own plan comment, and a human must comment exactly `approved` on that issue. Speed never batches approvals. Test PRs, implementation PRs and merges still happen one ticket at a time.
+- **The run report** lists each picked ticket and ends with `speed: picked X of SPEED (Y already picked today)`.
+
+Examples:
+
+- Claude scheduled task, or cron with the Claude CLI, planning up to three tickets each morning:
+
+  ```bash
+  TICKET_MANAGER_REPO=owner/repo TICKET_MANAGER_SPEED=3 claude -p "Use the ticket-manager skill: run Stage 1 planning and stop before PR creation."
+  ```
+
+  In a Claude scheduled task, set `TICKET_MANAGER_SPEED=3` in the environment or write "speed 3" in the task prompt.
+- GitHub Copilot: set `TICKET_MANAGER_SPEED=3` in the automation's environment, or pass `speed: 3` to the `pick-ticket` tool. The tool parameter wins over the environment variable. `post-plan` checks the same daily limit again before it takes on a new ticket.
+- Shell script: `OWNER=owner REPO=repo TICKET_MANAGER_SPEED=3 bash scripts/stage1-daily-planning.sh`.
 
 Create the workflow labels once per target repository with `bash scripts/setup-automation.sh OWNER REPO`. The stage shell scripts read `OWNER` and `REPO` (not `TICKET_MANAGER_REPO`), for example `OWNER=me REPO=app bash scripts/stage1-daily-planning.sh`.
 
@@ -215,12 +237,13 @@ Resolution order: explicit project (`project: <name>` in the task, or `LEADERSHI
 
    ```text
    Run Stage 1 ticket planning for owner/repo.
-   Pick exactly one issue matching is:open label:ready-to-plan.
-   Post one implementation plan comment and stop.
+   Pick up to TICKET_MANAGER_SPEED issues (default 1) matching is:open label:ready-to-plan,
+   minus those already picked today (UTC).
+   Post one implementation plan comment per picked issue and stop.
    Do not create PRs. Wait for a separate human comment with exact text approved.
    ```
 
-3. Set `TICKET_MANAGER_REPO`, `TICKET_MANAGER_QUERY` and, if needed, the E2E and deploy variables from the table above.
+3. Set `TICKET_MANAGER_REPO`, `TICKET_MANAGER_QUERY`, `TICKET_MANAGER_SPEED` (optional, default 1) and, if needed, the E2E and deploy variables from the table above.
 
 Keep PR creation and deployment as separate automations triggered by explicit approval or merge states. Do not combine all stages into one blind daily run. Full prompts for all three automations are in [docs/AUTOMATION_PROMPTS.md](docs/AUTOMATION_PROMPTS.md).
 
@@ -230,7 +253,7 @@ Keep PR creation and deployment as separate automations triggered by explicit ap
 
 ticket-manager:
 
-1. Picks at most one issue per run, skipping issues labelled `awaiting-plan-approval`, `plan-approved`, `test-pr-created`, `impl-pr-created` or `deployed`.
+1. Picks at most `TICKET_MANAGER_SPEED` new issues per run per UTC day (default 1), skipping issues labelled `awaiting-plan-approval`, `plan-approved`, `test-pr-created`, `impl-pr-created` or `deployed`.
 2. Posts the plan as one comment and labels the issue `awaiting-plan-approval`.
 3. Waits for a **separate human comment** whose body, after trimming whitespace, is exactly `approved`. "lgtm", "approved except …", bot comments and labels do not count. A newer plan resets approval.
 4. Opens the test PR (`gstack/ticket-{issue}-test`, test files only), and only after it is merged opens the implementation PR (`gstack/ticket-{issue}-impl`).
