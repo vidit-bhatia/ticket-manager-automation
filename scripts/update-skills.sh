@@ -233,8 +233,13 @@ old_version() {
 backup() {
   local name="$1" label="$2" dest="$3"
   [[ -e "$dest" || -L "$dest" ]] || return 0
-  local dir="$BACKUP_ROOT/$name-$STAMP/$label"
-  mkdir -p "$dir"
+  local base="$BACKUP_ROOT/$name-$STAMP/$label"
+  mkdir -p "$(dirname "$base")"
+  local dir="$base" n=1
+  while ! mkdir "$dir" 2>/dev/null; do
+    dir="$base-$n"
+    ((n += 1))
+  done
   if [[ -L "$dest" ]]; then
     readlink "$dest" > "$dir/SYMLINK_TARGET"
   else
