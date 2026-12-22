@@ -243,33 +243,12 @@ backup() {
   echo "    backup: $dir"
 }
 
-# install_one NAME LABEL SRC DEST MODE(copy|link)
-install_one() {
-  local name="$1" label="$2" src="$3" dest="$4" mode="$5"
   local old new
-  old="$(old_version "$dest")"
-  if [[ "$mode" == "link" ]]; then new="linked ($NEW_VERSION)"; else new="$NEW_VERSION"; fi
-  say "[$label] $name: $old -> $new"
-  say "    $dest"
-  if [[ "$mode" == "link" && -L "$dest" && "$(readlink "$dest")" == "$src" ]]; then
-    say "    already linked to $src"
+  if [[ "$dest" == "$src" ]]; then
+    say "    source and destination are the same; nothing to do"
     return
   fi
-  changes "$dest" "$src"
-  [[ "$DRY_RUN" == 1 ]] && return
-  backup "$name" "$label" "$dest"
-  rm -rf "$dest"
-  mkdir -p "$(dirname "$dest")"
-  if [[ "$mode" == "link" ]]; then
-    ln -s "$src" "$dest"
-  elif [[ -d "$src" ]]; then
-    mkdir -p "$dest"
-    cp -R "$src/." "$dest/"
-    printf '%s\n' "$NEW_VERSION" > "$dest/VERSION"
-  else
-    cp "$src" "$dest"
-  fi
-}
+  old="$(old_version "$dest")"
 
 user_mode="copy"
 [[ "$LINK" == 1 ]] && user_mode="link"
