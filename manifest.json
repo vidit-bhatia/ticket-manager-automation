@@ -1,6 +1,6 @@
 {
   "name": "ticket-manager-skill",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "displayName": "Ticket Manager Automation",
   "description": "GitHub Copilot extension for the ticket-manager workflow. Same gates as the Claude skill in skills/ticket-manager; uses git and gh for PR steps.",
   "author": "Vidit Bhatia",
@@ -68,6 +68,14 @@
       "default": "is:open label:ready-to-plan",
       "required": false
     },
+    "speed": {
+      "type": "integer",
+      "description": "Maximum number of new tickets one run picks up per day (TICKET_MANAGER_SPEED). Each ticket still needs its own approval. Days are UTC.",
+      "default": 1,
+      "minimum": 1,
+      "maximum": 10,
+      "required": false
+    },
     "e2eTestCommand": {
       "type": "string",
       "description": "E2E command. Optional: auto-detected from package.json scripts, Makefile and CI when unset.",
@@ -131,7 +139,7 @@
   "tools": [
     {
       "name": "pick-ticket",
-      "description": "Pick one ready ticket that is not already in progress"
+      "description": "Pick up to speed ready tickets (default 1) that are not already in progress, counting tickets already picked today"
     },
     {
       "name": "get-ticket-context",

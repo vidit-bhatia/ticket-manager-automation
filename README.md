@@ -139,6 +139,7 @@ npm run update-skills -- --from release --version v1.1.0
 |---|---|---|
 | Repository (`owner/repo`) | `TICKET_MANAGER_REPO` | none. Always set it; the skill asks if it is missing. |
 | Issue search | `TICKET_MANAGER_QUERY` | `is:open label:ready-to-plan` |
+| Speed: max new tickets per run per day | `TICKET_MANAGER_SPEED` | `1` (whole number, 1 to 10) |
 | Dev E2E command | `TICKET_MANAGER_E2E_CMD` | auto-detected (`test:e2e`, `e2e`, `test:integration`, then `test` scripts; Playwright/Cypress configs; Makefile; CI steps) |
 | Target environment | `TICKET_MANAGER_E2E_ENV` | `dev` |
 | Deployment config file | `DEPLOYMENT_CONFIG_PATH` | auto-detected (deploy workflows, `firebase.json`, `vercel.json`, `fly.toml`, `config/deployment.*`, and others). Skipped with "skipped: no deploy config detected" if none. |
@@ -149,6 +150,27 @@ An explicit variable always wins over auto-detection.
 export TICKET_MANAGER_REPO="owner/repo"
 export TICKET_MANAGER_QUERY="is:open label:ready-to-plan"
 ```
+
+#### Speed (tickets per run per day)
+
+`TICKET_MANAGER_SPEED` sets how many new tickets one scheduled run of ticket-manager may pick up per day. The default is `1`, which picks one ticket per run, as before. The maximum is `10`. `0`, negatives, decimals, text and values above 10 are rejected with a clear error, and nothing is picked.
+
+- **The day is UTC.** Before picking, the skill counts tickets already picked today, meaning issues whose `awaiting-plan-approval` label was added on the current UTC date. It then picks only `speed - already picked today`. If that is zero or less, it picks nothing and reports `daily speed limit reached (N/N)`. So a schedule that runs several times a day still stays within the speed.
+- **Tickets are taken in query order**, skipping issues already in progress.
+- **Each ticket still needs its own approval.** Each picked ticket gets its own plan comment, and a human must comment exactly `approved` on that issue. Speed never batches approvals. Test PRs, implementation PRs and merges still happen one ticket at a time.
+- **The run report** lists each picked ticket and ends with `speed: picked X of SPEED (Y already picked today)`.
+
+Examples:
+
+- Claude scheduled task, or cron with the Claude CLI, planning up to three tickets each morning:
+
+  ```bash
+  TICKET_MANAGER_REPO=owner/repo TICKET_MANAGER_SPEED=3 claude -p "Use the ticket-manager skill: run Stage 1 planning and stop before PR creation."
+  ```
+
+  In a Claude scheduled task, set `TICKET_MANAGER_SPEED=3` in the environment or write "speed 3" in the task prompt.
+- GitHub Copilot: set `TICKET_MANAGER_SPEED=3` in the automation's environment, or pass `speed: 3` to the `pick-ticket` tool. The tool parameter wins over the environment variable. `post-plan` checks the same daily limit again before it takes on a new ticket.
+- Shell script: `OWNER=owner REPO=repo TICKET_MANAGER_SPEED=3 bash scripts/stage1-daily-planning.sh`.
 
 Create the workflow labels once per target repository with `bash scripts/setup-automation.sh OWNER REPO`. The stage shell scripts read `OWNER` and `REPO` (not `TICKET_MANAGER_REPO`), for example `OWNER=me REPO=app bash scripts/stage1-daily-planning.sh`.
 
@@ -243,12 +265,13 @@ Resolution order: explicit project (`project: <name>` in the task, or `LEADERSHI
 
    ```text
    Run Stage 1 ticket planning for owner/repo.
-   Pick exactly one issue matching is:open label:ready-to-plan.
-   Post one implementation plan comment and stop.
+   Pick up to TICKET_MANAGER_SPEED issues (default 1) matching is:open label:ready-to-plan,
+   minus those already picked today (UTC).
+   Post one implementation plan comment per picked issue and stop.
    Do not create PRs. Wait for a separate human comment with exact text approved.
    ```
 
-3. Set `TICKET_MANAGER_REPO`, `TICKET_MANAGER_QUERY` and, if needed, the E2E and deploy variables from the table above.
+3. Set `TICKET_MANAGER_REPO`, `TICKET_MANAGER_QUERY`, `TICKET_MANAGER_SPEED` (optional, default 1) and, if needed, the E2E and deploy variables from the table above.
 
 Keep PR creation and deployment as separate automations triggered by explicit approval or merge states. Do not combine all stages into one blind daily run. Full prompts for all three automations are in [docs/AUTOMATION_PROMPTS.md](docs/AUTOMATION_PROMPTS.md).
 
@@ -258,7 +281,7 @@ Keep PR creation and deployment as separate automations triggered by explicit ap
 
 ticket-manager:
 
-1. Picks at most one issue per run, skipping issues labelled `awaiting-plan-approval`, `plan-approved`, `test-pr-created`, `impl-pr-created` or `deployed`.
+1. Picks at most `TICKET_MANAGER_SPEED` new issues per run per UTC day (default 1), skipping issues labelled `awaiting-plan-approval`, `plan-approved`, `test-pr-created`, `impl-pr-created` or `deployed`.
 2. Posts the plan as one comment and labels the issue `awaiting-plan-approval`.
 3. Waits for a **separate human comment** whose body, after trimming whitespace, is exactly `approved`. "lgtm", "approved except …", bot comments and labels do not count. A newer plan resets approval.
 4. Opens the test PR (`gstack/ticket-{issue}-test`, test files only), and only after it is merged opens the implementation PR (`gstack/ticket-{issue}-impl`).
@@ -285,6 +308,29 @@ leadership-work:
 - `npm test` runs `scripts/test-automation.sh`. It checks that `.claude/skills` matches `skills/`, frontmatter, script syntax, JSON validity and the extension syntax. It runs the unit tests in `tests/` and builds both ZIPs, checking their layout (including `leadership-work/references/projects.example.yml`).
 - **Parity rule:** the Claude and Copilot versions must stay at parity. For leadership-work, `.github/skills/leadership-work/SKILL.md` must keep the same headings as `skills/leadership-work/SKILL.md`, with identical Stage 0, Stage 2, Stage 3 and Rules sections and an identical `references/projects.example.yml`. Only the Stage 1 source wording and the Routing section may differ, to fit each platform. For ticket-manager, `tests/lib.test.mjs` checks that `SKILL.md`, `manifest.json` and the extension share the approval text, query, branch names, labels and deploy rules. Change both sides in the same PR.
 - Packaging: `npm run package:claude-skill` and `npm run package:leadership-skill` write to `dist/`. Do not commit `dist/`.
+
+## Releases
+
+Releases are versioned with [Semantic Versioning](https://semver.org/), and [CHANGELOG.md](CHANGELOG.md) follows [Keep a Changelog](https://keepachangelog.com/). Each GitHub release has these assets:
+
+| Asset | Contents |
+|---|---|
+| `ticket-manager-vX.Y.Z.skill.zip` | Claude skill ZIP for Claude Desktop / claude.ai |
+| `leadership-work-vX.Y.Z.skill.zip` | Claude skill ZIP for Claude Desktop / claude.ai |
+| `copilot-skills-vX.Y.Z.zip` | `.github/skills/` and `.github/prompts/`, ready to unzip into a repository root |
+| `SHA256SUMS.txt` | SHA-256 checksums of the ZIPs (`sha256sum -c SHA256SUMS.txt`) |
+
+CI (`.github/workflows/ci.yml`) runs `npm test` on every pull request and on every push to `main`.
+
+To cut a release:
+
+1. Add entries under `## [Unreleased]` in `CHANGELOG.md` as you merge changes.
+2. On a branch, run `bash scripts/release.sh X.Y.Z`. It bumps the version in `package.json` and `manifest.json`, moves the Unreleased entries into a dated `X.Y.Z` section, runs `npm test`, and commits `Release vX.Y.Z`. It does not tag or push. It prints the commands for that.
+3. Merge that commit to `main`, then either:
+   - push the tag: `git tag vX.Y.Z <merge-commit>` and `git push origin vX.Y.Z`; or
+   - run **Actions → Release → Run workflow** on `main` with version `X.Y.Z`, which creates and pushes the tag for you.
+
+The release workflow (`.github/workflows/release.yml`) checks that the tag equals `v` plus the `package.json` version and that `CHANGELOG.md` has that section. It then runs `npm test`, builds the assets with `scripts/build-release.sh`, and publishes the release with `gh release create`, using the changelog section as release notes. Only that job has `contents: write`, and it uses no third-party release actions. To build the assets locally, run `bash scripts/build-release.sh`; they land in `dist/release/`.
 
 ## 8. Troubleshooting
 
