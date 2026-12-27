@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The README leads with installing from a release. Developing and deploying from a local clone, and cutting releases, moved to `CONTRIBUTING.md`.
 
+### Removed
+
+- `manifest.json`. Nothing loaded it and it was not in the release bundle; `extension.mjs` is the source of truth for the Copilot tools.
+
 ## [1.1.0] - 2026-12-20
 
 ### Added
