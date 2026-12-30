@@ -20,6 +20,7 @@ gh label create awaiting-plan-approval --repo OWNER/REPO --description "Plan pos
 gh label create plan-approved --repo OWNER/REPO --description "Plan has been approved by user"
 gh label create test-pr-created --repo OWNER/REPO --description "Test PR created"
 gh label create impl-pr-created --repo OWNER/REPO --description "Implementation PR created"
+gh label create feature-pr-created --repo OWNER/REPO --description "Feature PR to the default branch created"
 gh label create implementation-in-progress --repo OWNER/REPO --description "Implementation is in progress"
 gh label create e2e-testing --repo OWNER/REPO --description "E2E tests are running"
 gh label create deployed --repo OWNER/REPO --description "Successfully deployed to dev"
@@ -112,8 +113,8 @@ Ensure all configuration updates are tracked.
 ### Automation 2: Approval Trigger (Event-based)
 
 **Type:** Event Trigger  
-**Trigger:** When issue receives comment with "approved"  
-**What it does:** Creates test PR and implementation PR when plan is approved
+**Trigger:** When issue receives comment with "approved", and again when the test PR and the implementation PR are merged  
+**What it does:** Opens the next PR for the ticket: test, then implementation, then feature. The trigger below covers only the approval. For the later steps, add a trigger on merged pull requests or run the prompt by hand.
 
 **Triggers Configuration:**
 ```json
@@ -128,34 +129,38 @@ Ensure all configuration updates are tracked.
 ```
 OWNER=your-org
 REPO=your-repo
-AUTO_MERGE_TESTS=false
 DEPLOYMENT_CONFIG_PATH=config/deployment.yaml
 ```
 
 **Prompt for Automation 2:**
 ```
-You are a junior engineer creating test and implementation PRs.
+You are a junior engineer opening the next PR for an approved ticket.
 
 Configuration:
 - Repository: {owner}/{repo}
-- Auto-merge tests: {auto_merge_tests}
 - Deployment config: {deployment_config_path}
 
 Task:
-1. When this triggers on a comment with "approved":
+1. Verify a separate human comment that is exactly "approved", posted after the plan:
    - Extract the approval comment
    - Retrieve the implementation plan from the issue
-2. Create test PR on branch: gstack/ticket-{issue-number}-test
-   - Add comprehensive test cases
-   - Create E2E test scenarios
-3. Create implementation PR on branch: gstack/ticket-{issue-number}-impl
-   - Implementation code
-   - Configuration updates
-   - Deployment config changes
+2. Open the next PR for the ticket.
+   Do only the first step that applies, then stop:
+   - No test PR yet: create gstack/ticket-{issue-number}-feature from the default branch.
+     Create gstack/ticket-{issue-number}-test from it with test files only. The tests must
+     fail because the feature is missing, not because of a setup error.
+     Open the test PR into the feature branch.
+   - Test PR merged into the feature branch: create gstack/ticket-{issue-number}-impl from
+     the updated feature branch and implement. The same tests must pass; do not weaken,
+     skip or delete them. Open the implementation PR into the feature branch.
+   - Implementation PR merged into the feature branch: rerun the tests and open the feature
+     PR from the feature branch into the default branch.
+   - A PR is still open: report it and stop.
+3. Never open the test or implementation PR into the default branch
 4. Update issue labels and post status comment
 5. Use gstack for PR stacks
 
-Ensure tests pass before proceeding to merge.
+A human merges the test and implementation PRs. Never merge them yourself.
 ```
 
 ---
@@ -163,14 +168,14 @@ Ensure tests pass before proceeding to merge.
 ### Automation 3: Ready to Merge (Event-based)
 
 **Type:** Event Trigger  
-**Trigger:** When implementation PR is ready (all checks green)  
+**Trigger:** When the feature PR is ready (all checks green)  
 **What it does:** Merges PR, runs E2E tests, generates report
 
 **Triggers Configuration:**
 ```json
 {
   "types": ["ready_for_review", "review_requested"],
-  "labels": ["impl-pr-created"],
+  "labels": ["feature-pr-created"],
   "conclusions": ["success"]
 }
 ```
@@ -195,10 +200,10 @@ Configuration:
 - Target environment: {e2e_environment}
 
 Task:
-1. When this triggers on a ready implementation PR:
+1. When this triggers on a ready feature PR (gstack/ticket-{issue-number}-feature):
    - Verify all CI checks are passing
-   - Check that test PR is merged
-2. Merge the implementation PR
+   - Check that the test and implementation PRs are merged into the feature branch
+2. Merge the feature PR. If that deploys to production, get human confirmation first
    - Resolve any conflicts if necessary
    - Use squash or merge strategy as configured
 3. Run E2E tests against {e2e_environment}
@@ -246,21 +251,21 @@ User comments: "approved"
 ```
 Issue #42 receives comment "approved"
 ↓
-Test PR created: gstack/42-test
-Implementation PR created: gstack/42-impl
+Feature branch created: gstack/ticket-42-feature
+Test PR created: gstack/ticket-42-test → gstack/ticket-42-feature
 ↓
-Issue labels updated: plan-approved, test-pr-created, impl-pr-created
+Issue labels updated: plan-approved, test-pr-created
 ↓
 Status comment posted
 ```
 
 **Testing phase**
 ```
-Test PR runs CI pipeline
-Tests must pass (100% green)
-Reviewer merges test PR
+New tests fail, because the feature does not exist yet
+Reviewer merges test PR into the feature branch
 ↓
-Implementation PR can proceed
+Implementation PR created: gstack/ticket-42-impl → gstack/ticket-42-feature
+The same tests now pass
 ```
 
 ### Day 2-3: Code Review
@@ -268,13 +273,16 @@ Implementation PR can proceed
 ```
 Maintainers review implementation PR
 Request changes if needed
-Approve when ready
+Merge it into the feature branch
+↓
+Feature PR created: gstack/ticket-42-feature → main
+Maintainers approve the feature PR
 ```
 
 ### Day 3-4: Deployment
 **Automation 3 runs (Ready to Merge)**
 ```
-Implementation PR has passing checks + approvals
+Feature PR has passing checks + approvals
 ↓
 PR automatically merged
 ↓
@@ -362,10 +370,10 @@ gh pr merge $PR_NUMBER --rebase
 2. Manual intervention required:
    ```bash
    git fetch origin
-   git checkout gstack/ticket-NNN-impl
-   git rebase origin/main  # or merge
-   # Resolve conflicts
-   git push --force-with-lease
+   git switch gstack/ticket-NNN-feature && git pull --ff-only
+   git merge origin/main
+   # Resolve conflicts, rerun the tests
+   git push
    ```
 
 ---

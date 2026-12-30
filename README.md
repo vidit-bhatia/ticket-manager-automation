@@ -2,7 +2,7 @@
 
 This repository ships two AI skills, each for Claude and for GitHub Copilot:
 
-- **ticket-manager** picks one GitHub issue, posts an implementation plan, waits for an exact human `approved` comment, then opens a test PR before the implementation PR, merges only when every gate passes, runs dev E2E tests, and reports verified results.
+- **ticket-manager** picks one GitHub issue, posts an implementation plan, waits for an exact human `approved` comment, then builds the ticket on its own feature branch (failing tests first, then the implementation), opens one PR to the default branch, merges only when every gate passes, runs dev E2E tests, and reports verified results.
 - **leadership-work** handles non-code leadership and management work, such as status reports, weekly updates, briefs, analyses, decks and memos. Each run first resolves which project the work belongs to (Stage 0). It then turns the request into a precise prompt, makes a plan, and executes and delivers. It is safe to run on a schedule.
 
 This README covers installing, updating, configuring and running the skills from a **published release**, with no clone needed. To change the skills, run them from a local clone, or cut a release, see [CONTRIBUTING.md](CONTRIBUTING.md#develop-and-deploy-from-a-local-clone). The files under `docs/` add background; where they disagree with this README, this README wins.
@@ -139,7 +139,7 @@ export TICKET_MANAGER_QUERY="is:open label:ready-to-plan"
 
 - **The day is UTC.** Before picking, the skill counts tickets already picked today, meaning issues whose `awaiting-plan-approval` label was added on the current UTC date. It then picks only `speed - already picked today`. If that is zero or less, it picks nothing and reports `daily speed limit reached (N/N)`. So a schedule that runs several times a day still stays within the speed.
 - **Tickets are taken in query order**, skipping issues already in progress.
-- **Each ticket still needs its own approval.** Each picked ticket gets its own plan comment, and a human must comment exactly `approved` on that issue. Speed never batches approvals. Test PRs, implementation PRs and merges still happen one ticket at a time.
+- **Each ticket still needs its own approval.** Each picked ticket gets its own plan comment, and a human must comment exactly `approved` on that issue. Speed never batches approvals. Test PRs, implementation PRs, feature PRs and merges still happen one ticket at a time.
 - **The run report** lists each picked ticket and ends with `speed: picked X of SPEED (Y already picked today)`.
 
 Examples:
@@ -263,11 +263,11 @@ Keep PR creation and deployment as separate automations triggered by explicit ap
 
 ticket-manager:
 
-1. Picks at most `TICKET_MANAGER_SPEED` new issues per run per UTC day (default 1), skipping issues labelled `awaiting-plan-approval`, `plan-approved`, `test-pr-created`, `impl-pr-created` or `deployed`.
+1. Picks at most `TICKET_MANAGER_SPEED` new issues per run per UTC day (default 1), skipping issues labelled `awaiting-plan-approval`, `plan-approved`, `test-pr-created`, `impl-pr-created`, `feature-pr-created` or `deployed`.
 2. Posts the plan as one comment and labels the issue `awaiting-plan-approval`.
 3. Waits for a **separate human comment** whose body, after trimming whitespace, is exactly `approved`. "lgtm", "approved except …", bot comments and labels do not count. A newer plan resets approval.
-4. Opens the test PR (`gstack/ticket-{issue}-test`, test files only), and only after it is merged opens the implementation PR (`gstack/ticket-{issue}-impl`).
-5. Merges only with required approvals, passing checks, no conflicts and not a draft. If merging deploys to production, it asks a human to confirm first.
+4. Creates the feature branch `gstack/ticket-{issue}-feature`. The test PR (`gstack/ticket-{issue}-test`, test files only) goes into it first, and its tests must fail. After a human merges it, the implementation PR (`gstack/ticket-{issue}-impl`) goes into the feature branch and must make the same tests pass.
+5. After a human merges the implementation PR, opens the feature PR into the default branch, the only PR of the ticket that targets it. Merges it only with required approvals, passing checks, no conflicts and not a draft. If merging deploys to production, it asks a human to confirm first.
 6. Never claims a merge, deployment or passing test without command or API output.
 
 leadership-work:
@@ -291,6 +291,8 @@ leadership-work:
 | leadership-work says the project is not reachable | Create or clone the folder in `path`/`repo`, or connect the missing connector. |
 | ticket-manager finds no tickets | Label an issue `ready-to-plan`, or adjust `TICKET_MANAGER_QUERY`. |
 | ticket-manager will not create PRs | The `approved` comment must be a separate human comment, exactly `approved`, posted after the latest plan. |
+| No CI runs on the test or implementation PR | Your workflow probably limits `pull_request` to `branches: [main]`. Add `gstack/**`. |
+| The test PR has failing checks | Expected: its tests fail until the implementation lands. Do not require passing checks on `gstack/*` branches. |
 | `gh` errors | Run `gh auth status` and `gh auth login`, or use the `curl` steps. |
 
 ## 8. License

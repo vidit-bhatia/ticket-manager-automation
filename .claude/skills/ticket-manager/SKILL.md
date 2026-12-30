@@ -1,6 +1,6 @@
 ---
 name: ticket-manager
-description: Safely operate the ticket-manager workflow in GitHub: select one ready ticket, post a final implementation plan, require separate human approval, create PRs in the required order (tests before implementation), merge approved work, update deployment configuration, run dev E2E tests, and publish verifiable reports. Works in Claude Code (local gh, git, gstack) and Claude Desktop (GitHub connector or code execution).
+description: Safely operate the ticket-manager workflow in GitHub: select one ready ticket, post a final implementation plan, require separate human approval, create a feature branch per ticket and open its PRs into that branch in the required order (failing tests before implementation), open one PR from the feature branch to the default branch when both are merged, merge approved work, update deployment configuration, run dev E2E tests, and publish verifiable reports. Works in Claude Code (local gh, git, gstack) and Claude Desktop (GitHub connector or code execution).
 ---
 
 # Ticket Manager
@@ -38,19 +38,21 @@ Follow `references/workflow.md` for the complete state machine, evidence rules, 
 
 ## Workflow and safety gates
 
-1. Pick up to `TICKET_MANAGER_SPEED` issues per run per day, in the order the configured query returns them. Skip issues that already carry `awaiting-plan-approval`, `plan-approved`, `test-pr-created`, `impl-pr-created`, or `deployed`. To enforce the per-day limit:
+1. Pick up to `TICKET_MANAGER_SPEED` issues per run per day, in the order the configured query returns them. Skip issues that already carry `awaiting-plan-approval`, `plan-approved`, `test-pr-created`, `impl-pr-created`, `feature-pr-created`, or `deployed`. To enforce the per-day limit:
    - Before picking, count the tickets already picked today. A ticket counts when its `awaiting-plan-approval` label was added today, judged by the label event's timestamp on the current **UTC** calendar day (see the commands below).
    - Pick at most `TICKET_MANAGER_SPEED - already_picked_today`. If that is 0 or less, pick nothing and report `daily speed limit reached (N/N)` (already picked / speed).
    - Count again right before posting each plan, and stop if the limit has been reached in the meantime.
 2. For each picked issue, generate its own implementation plan and post it as one comment on that issue, then label the issue `awaiting-plan-approval`.
-3. Stop. For each ticket, a human must reply on that issue with a separate comment whose body, after trimming whitespace, is exactly `approved`. Speed never batches approvals: one approval covers only its own ticket. Later stages (test PR, implementation PR, merge and deploy) still handle one ticket at a time.
+3. Stop. For each ticket, a human must reply on that issue with a separate comment whose body, after trimming whitespace, is exactly `approved`. Speed never batches approvals: one approval covers only its own ticket. Later stages (test PR, implementation PR, feature PR, merge and deploy) still handle one ticket at a time.
 4. Verify the approval from issue comment data, including author and timestamp.
-5. Only after that approval, create the test-case PR.
-6. Wait until the test PR is merged and verify the merged state.
-7. Only after the test PR merge, create the implementation PR.
-8. Merge the implementation PR only when it has required approvals, passing required checks, is mergeable, and has no conflicts. If merging to the default branch triggers a production deploy (a deploy workflow runs on push to it), stop and ask the human to confirm the production deploy in this conversation before merging.
-9. Resolve conflicts only when the resolution is safe and verifiable; otherwise report the exact blocker and stop. Never silently discard changes.
-10. Update deployment configuration, run the configured dev E2E command keeping stdout/stderr and exit code, and publish a report.
+5. Only after that approval, create the feature branch `gstack/ticket-{issue}-feature` from the default branch and push it. The test and implementation PRs go **into this feature branch**, never into the default branch.
+6. Create the test PR into the feature branch. Run the ticket's tests before opening it, and record the command, exit code and output. They must fail because the feature is missing. If they pass, or fail because of a setup, import or syntax error, fix the tests first.
+7. Wait until a human merges the test PR. Verify that it is merged and that its base was the feature branch.
+8. Only after the test PR merge, create the implementation branch from the updated feature branch and open the implementation PR into the feature branch. The same test command must now exit 0. Do not weaken, skip or delete tests to make them pass.
+9. Wait until a human merges the implementation PR into the feature branch and verify it the same way. Then update the feature branch, rerun the tests, and open the feature PR from the feature branch into the default branch. This is the only PR of the ticket that targets the default branch.
+10. Merge the feature PR only when it has required approvals, passing required checks, is mergeable, and has no conflicts. If merging to the default branch triggers a production deploy (a deploy workflow runs on push to it), stop and ask the human to confirm the production deploy in this conversation before merging.
+11. Resolve conflicts only when the resolution is safe and verifiable; otherwise report the exact blocker and stop. Never silently discard changes.
+12. After the feature PR merge is verified, update deployment configuration, run the configured dev E2E command keeping stdout/stderr and exit code, and publish a report. Only then is the ticket done.
 
 ## Approval rule
 
@@ -77,33 +79,57 @@ gh issue comment ISSUE_NUMBER --repo "$TICKET_MANAGER_REPO" --body-file PLAN_FIL
 
 Use the gstack Claude skills where they cover a step, and plain `git`/`gh` where they do not. gstack is a set of Claude Code skills, not a CLI: invoke them as skills, never as a `gstack` shell command.
 
-Branch names are `gstack/ticket-{issue}-test` and `gstack/ticket-{issue}-impl`. The test PR may contain only test files.
+Branch names are `gstack/ticket-{issue}-feature`, `gstack/ticket-{issue}-test` and `gstack/ticket-{issue}-impl`. The test and implementation PRs must have the feature branch as their base. `/ship` may choose the default branch, so check `baseRefName` after opening a PR and correct it with `gh pr edit PR_NUMBER --base gstack/ticket-{issue}-feature`. The test PR may contain only test files.
 
 | Step | gstack skill | Fallback without gstack |
 |---|---|---|
 | Review the plan before posting | `/plan-eng-review` | Self-review against the plan checklist in `references/workflow.md` |
-| Open the test PR | `/ship` on branch `gstack/ticket-{issue}-test` | `git push -u origin BRANCH` then `gh pr create` |
+| Open the test or implementation PR | `/ship`, with base `gstack/ticket-{issue}-feature` | `git push -u origin BRANCH` then `gh pr create --base gstack/ticket-{issue}-feature` |
+| Open the feature PR | `/ship` on branch `gstack/ticket-{issue}-feature`, with the default branch as base | `gh pr create --base DEFAULT_BRANCH --head gstack/ticket-{issue}-feature` |
 | Review a PR before merge | `/review` | `gh pr diff` and a manual review |
-| Merge the impl PR and deploy | `/land-and-deploy`, only after every merge gate below is verified | `gh pr merge --squash` |
+| Merge the feature PR and deploy | `/land-and-deploy`, only after every merge gate below is verified | `gh pr merge --squash` |
 
-`/ship` may bump `VERSION` and `CHANGELOG.md`; keep that only if the target repo uses them. Do not let any gstack skill skip this skill's gates: approval, test-PR-before-implementation order, and merge checks still apply.
+`/ship` may bump `VERSION` and `CHANGELOG.md`; keep that only if the target repo uses them. Do not let any gstack skill skip this skill's gates: approval, test-PR-before-implementation order, the feature-branch base, and merge checks still apply.
+
+After the approval is verified, create the feature branch and the test PR:
 
 ```bash
+FEATURE="gstack/ticket-ISSUE-feature"
+DEFAULT_BRANCH="$(gh repo view "$TICKET_MANAGER_REPO" --json defaultBranchRef --jq .defaultBranchRef.name)"
+git fetch origin
+git switch --no-track --create "$FEATURE" "origin/$DEFAULT_BRANCH" && git push -u origin "$FEATURE"
 git switch --create "gstack/ticket-ISSUE-test"
-# make test-only changes, then run /ship (or: git push -u origin HEAD && gh pr create --fill)
+# make test-only changes, run the ticket's tests (must FAIL), commit
+git push -u origin HEAD
+gh pr create --repo "$TICKET_MANAGER_REPO" --base "$FEATURE" --fill
 ```
 
-After the test PR merge is verified:
+After the test PR merge into the feature branch is verified:
 
 ```bash
-git switch main && git pull
+FEATURE="gstack/ticket-ISSUE-feature"
+gh pr view TEST_PR --repo "$TICKET_MANAGER_REPO" --json state,mergedAt,baseRefName   # MERGED, base is $FEATURE
+git fetch origin && git switch "$FEATURE" && git pull --ff-only
 git switch --create "gstack/ticket-ISSUE-impl"
-# implement, then run /ship (or: git push -u origin HEAD && gh pr create --fill)
-gh pr view PR_NUMBER --repo "$TICKET_MANAGER_REPO" --json number,title,state,isDraft,mergeStateStatus,reviewDecision,statusCheckRollup
+# implement, run the same tests (must PASS), commit
+git push -u origin HEAD
+gh pr create --repo "$TICKET_MANAGER_REPO" --base "$FEATURE" --fill
+```
+
+After the implementation PR merge into the feature branch is verified:
+
+```bash
+FEATURE="gstack/ticket-ISSUE-feature"
+DEFAULT_BRANCH="$(gh repo view "$TICKET_MANAGER_REPO" --json defaultBranchRef --jq .defaultBranchRef.name)"
+gh pr view IMPL_PR --repo "$TICKET_MANAGER_REPO" --json state,mergedAt,baseRefName   # MERGED, base is $FEATURE
+git fetch origin && git switch "$FEATURE" && git pull --ff-only
+# rerun the tests (must PASS)
+gh pr create --repo "$TICKET_MANAGER_REPO" --base "$DEFAULT_BRANCH" --head "$FEATURE" --title "Ticket #ISSUE" --body "Closes #ISSUE"
+gh pr view PR_NUMBER --repo "$TICKET_MANAGER_REPO" --json number,title,state,isDraft,baseRefName,mergeStateStatus,reviewDecision,statusCheckRollup
 # only when the gates pass: /land-and-deploy (or: gh pr merge PR_NUMBER --repo "$TICKET_MANAGER_REPO" --squash)
 ```
 
-Labels track progress: `plan-approved` after verified approval, `test-pr-created` and `impl-pr-created` when those PRs open, `deployed` after a verified merge.
+Labels track progress: `plan-approved` after verified approval, `test-pr-created`, `impl-pr-created` and `feature-pr-created` when those PRs open, `deployed` after a verified merge of the feature PR.
 
 Never merge or deploy because of an ordinary PR comment, CI completion, or label alone. Get explicit authorization for destructive or production changes.
 

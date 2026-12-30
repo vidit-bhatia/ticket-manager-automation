@@ -44,6 +44,7 @@ PLAN_COMMENT=$(gh issue view "$ISSUE_NUMBER" \
     --jq '.comments[] | select(.body | contains("## Implementation Plan")) | .body' | head -1)
 
 # Step 3: Create test PR with gstack
+FEATURE_BRANCH="gstack/ticket-${ISSUE_NUMBER}-feature"
 TEST_BRANCH="gstack/ticket-${ISSUE_NUMBER}-test"
 echo "📝 Creating test PR on branch: $TEST_BRANCH"
 
@@ -64,8 +65,8 @@ Comprehensive test cases for the feature described in #${ISSUE_NUMBER}
 - Closes: #${ISSUE_NUMBER} (once implementation is merged)
 
 ### Checklist
-- [ ] All test scenarios pass locally
-- [ ] CI pipeline passes
+- [ ] PR base is the feature branch ${FEATURE_BRANCH}, not the default branch
+- [ ] Tests fail because the feature is missing, not because of a setup error
 - [ ] Code coverage is adequate (>80%)
 
 ### Implementation Plan
@@ -75,6 +76,7 @@ EOF
 
 echo "📋 Test PR Structure:"
 echo "   Branch: $TEST_BRANCH"
+echo "   Base:   $FEATURE_BRANCH"
 echo "   Files:"
 echo "     - tests/ticket-${ISSUE_NUMBER}.test.ts (or .js, .py)"
 echo "     - tests/ticket-${ISSUE_NUMBER}-e2e.test.ts (or .js, .py)"
@@ -94,14 +96,15 @@ ACTION_COMMENT=$(cat <<EOF
 **Stage 1 Complete:** Plan approved ✓
 
 **Test PR stage:**
-- Create test PR: $TEST_BRANCH
+- Create feature branch: $FEATURE_BRANCH
+- Create test PR: $TEST_BRANCH, into $FEATURE_BRANCH
 - Implementation PR must wait until this test PR is merged
 
 **Next Steps:**
-1. Test PR will run all test suites
-2. Once tests pass, test PR can be merged
-3. Implementation PR will be created only after test PR merge
-4. Code review and merge process begins
+1. The new tests must fail, because the feature does not exist yet
+2. A human reviews and merges the test PR into the feature branch
+3. The implementation PR goes into the feature branch and must make the tests pass
+4. Only then is the feature PR to the default branch opened
 EOF
 )
 
@@ -114,4 +117,4 @@ echo "✅ Stage 2 Complete!"
 echo "   - Test PR branch prepared/documented: $TEST_BRANCH"
 echo "   - Implementation PR creation remains blocked until test PR merge"
 echo ""
-echo "⏭️  Next: Merge test PR → Implementation PR → Final Merge & Deploy"
+echo "⏭️  Next: Merge test PR → Implementation PR → Feature PR → Final Merge & Deploy"

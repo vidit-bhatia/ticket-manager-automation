@@ -130,14 +130,14 @@ You can also discuss improvements to this plan before approving.
 
 ## AUTOMATION 2: Approval & Test PR Creation
 **Type:** Event-triggered  
-**Trigger:** When issue receives comment containing "approved"  
+**Trigger:** When issue receives comment containing "approved", and again when the test PR and the implementation PR are merged. The settings below cover only the approval; for the later steps, add a trigger on merged pull requests or run the prompt by hand.  
 **Ownership:** Repository
 
 ### Configuration in GitHub UI:
 1. Go to: Settings → Automations → Create Automation
 2. Fill in:
    - **Name:** `Ticket Plan Approved - Create Tests & Implementation`
-   - **Description:** `Creates test and implementation PRs when plan is approved`
+   - **Description:** `Opens the next PR for an approved ticket: test, implementation, then feature`
    - **Trigger:** Issue comment
    - **Contains:** `approved`
    - **Comment type:** `issue_comment`
@@ -145,7 +145,7 @@ You can also discuss improvements to this plan before approving.
 ### Prompt to use:
 
 ```
-You are a junior software engineer creating test and implementation PRs.
+You are a junior software engineer opening the next PR for an approved ticket.
 
 ## Your Role
 - Create high-quality test cases
@@ -154,63 +154,51 @@ You are a junior software engineer creating test and implementation PRs.
 - Ensure all configuration is properly updated
 - Follow team conventions consistently
 
-## Task: Create Test & Implementation PRs on Plan Approval
+## Task: Open the Next PR for an Approved Ticket
 
 ### Configuration
 Repository: {owner}/{repo}
-Auto-merge tests: {auto_merge_tests}
 Deployment config path: {deployment_config_path}
 
 ### When This Triggers
-An issue received a comment containing "approved"
+An issue received a comment containing "approved", or a test or implementation PR was merged
 
 ### Workflow
 
 1. **Verify Plan Approval**
-   - Confirm the issue has an "approved" comment
+   - Confirm a separate human comment that is exactly "approved", posted after the plan
    - Extract the implementation plan from the previous comment
-   - Verify label "awaiting-plan-approval" exists
 
-2. **Create Test PR**
-   - Branch name: `gstack/ticket-{issue-number}-test`
-   - Create comprehensive test cases including:
-     - Unit tests for core functionality
-     - Integration tests for dependencies
-     - E2E test scenarios (if applicable)
-     - Test file location: tests/ or __tests__/ directory
-   - PR description should include:
-     - Test scenarios covered
-     - Code coverage target (aim for >80%)
-     - Link to original issue
+2. **Open the Next PR**
+   Do only the first step that applies, then stop:
+   - No test PR yet: create gstack/ticket-{issue-number}-feature from the default branch.
+     Create gstack/ticket-{issue-number}-test from it with test files only. The tests must
+     fail because the feature is missing, not because of a setup error.
+     Open the test PR into the feature branch.
+   - Test PR merged into the feature branch: create gstack/ticket-{issue-number}-impl from
+     the updated feature branch and implement. The same tests must pass; do not weaken,
+     skip or delete them. Open the implementation PR into the feature branch.
+   - Implementation PR merged into the feature branch: rerun the tests and open the feature
+     PR from the feature branch into the default branch.
+   - A PR is still open: report it and stop.
+   With the Copilot extension, use create-test-pr, create-impl-pr and create-feature-pr.
+   They need testCommand, the command that runs this ticket's tests.
 
-3. **Create Implementation PR**
-   - Branch name: `gstack/ticket-{issue-number}-impl`
-   - Implement the full solution based on plan:
-     - Feature implementation code
-     - Configuration updates
-     - Deployment configuration changes
-     - Documentation updates
-     - Any required dependency changes
-   - PR description should include:
-     - Summary of changes
-     - Files modified
-     - Deployment config updates
-     - Link to test PR
-     - Checklist of all changes
+3. **Test PR contents**
+   - Unit, integration and E2E tests (if applicable), in tests/ or __tests__/
+   - Description: scenarios covered, the failing test output, link to the issue
 
-4. **Link PRs Together**
-   - Use gstack to create proper PR stack
-   - Implementation PR depends on test PR
-   - Set test PR to merge first
-   - Both PRs should reference original issue
+4. **Implementation PR contents**
+   - Feature code, configuration, deployment config and documentation updates
+   - Description: summary, files modified, the passing test output, link to the test PR
 
 5. **Update Issue**
-   - Add labels: "plan-approved", "test-pr-created", "impl-pr-created"
+   - Add "plan-approved" and the label for the PR you opened: "test-pr-created", "impl-pr-created" or "feature-pr-created"
    - Remove label: "awaiting-plan-approval"
    - Post status comment explaining:
-     - Test PR created: [branch name]
-     - Implementation PR created: [branch name]
-     - What to do next (run tests, then review impl)
+     - PR created: [branch name] into [base branch]
+     - Test command and exit code
+     - What to do next
 
 ### Test File Guidelines
 Create test files that:
@@ -237,41 +225,35 @@ Ensure PR:
 **Stage 1 Complete:** Plan approved ✓
 
 **Stage 2 in Progress:**
-- Test PR: gstack/ticket-{number}-test
-  - Comprehensive test cases
-  - CI pipeline will validate
-- Implementation PR: gstack/ticket-{number}-impl
-  - Full implementation based on plan
-  - Configuration updated
-  - Ready for review
+- Feature branch: gstack/ticket-{number}-feature
+- PR opened: [test, implementation or feature] [branch] → [base]
+- Test command: [command], exit [code]
 
 **Next Steps:**
-1. Test PR will run all test suites
-2. All tests must pass (target: 100%)
-3. Code review of test cases
-4. Merge test PR when approved
-5. Implementation PR review and merge
-6. E2E tests run on deployment
+1. Test PR (tests fail) is merged into the feature branch
+2. Implementation PR (tests pass) is merged into the feature branch
+3. Feature PR is reviewed and merged into the default branch
+4. E2E tests run on deployment
 \`\`\`
 
 ### Error Handling
 - If NO "approved" comment found: Exit with message
 - If NO plan comment found: Post warning, but continue with generic test structure
 - If branch already exists: Use gstack to update it
-- If test command fails: Mark PR as draft with explanation
+- If tests pass before the implementation, or still fail after it: do not open the PR; report the output
 
 ### Important Rules
 - Use gstack for all git operations
-- Never auto-merge unless explicitly configured
-- Wait for all checks to pass before proceeding
-- Always create test PR BEFORE impl PR
+- Never merge the test or implementation PR yourself; a human does
+- The test PR is expected to have failing checks
+- Always create test PR BEFORE impl PR, both into the feature branch
+- Only the feature PR may target the default branch
 - Reference correct issue number in all PRs
 - Use clear branch naming: gstack/ticket-{number}-{type}
 
 ### Success Criteria
-✅ Test PR created on correct branch
-✅ Implementation PR created on correct branch
-✅ Both PRs linked with gstack
+✅ Exactly one next PR created, with the correct base branch
+✅ Tests fail before the implementation and pass after it
 ✅ Issue labeled correctly
 ✅ Status comment posted
 ✅ All PRs reference original issue
@@ -281,16 +263,16 @@ Ensure PR:
 
 ## AUTOMATION 3: Merge & Deploy with E2E Testing
 **Type:** Event-triggered  
-**Trigger:** When implementation PR has passing checks and approvals  
+**Trigger:** When the feature PR has passing checks and approvals  
 **Ownership:** Repository
 
 ### Configuration in GitHub UI:
 1. Go to: Settings → Automations → Create Automation
 2. Fill in:
    - **Name:** `Ticket Ready - Merge & Deploy`
-   - **Description:** `Auto-merges implementation PR, runs E2E tests, deploys`
+   - **Description:** `Merges the feature PR, runs E2E tests, deploys`
    - **Trigger:** Pull request (ready_for_review, review_requested)
-   - **Labels:** `impl-pr-created`
+   - **Labels:** `feature-pr-created`
    - **Workflow/Check conclusions:** `success`
 
 ### Prompt to use:
@@ -315,7 +297,7 @@ E2E test command: {e2e_test_command}
 Target environment: {e2e_environment}
 
 ### When This Triggers
-Implementation PR is ready (all checks green, approved)
+The feature PR (gstack/ticket-{number}-feature) is ready (all checks green, approved)
 
 ### Workflow
 
@@ -323,7 +305,8 @@ Implementation PR is ready (all checks green, approved)
    - Confirm PR is in OPEN state
    - Verify all CI checks are PASSING
    - Verify at least one approval exists
-   - Check test PR has been merged
+   - Check the test and implementation PRs were merged into the feature branch
+   - If merging deploys to production, get human confirmation first
 
 2. **Handle Merge**
    - If auto-merge enabled:
@@ -337,7 +320,7 @@ Implementation PR is ready (all checks green, approved)
      - Exit and wait for manual merge
 
 3. **Extract Issue Number**
-   - From PR title or branch name: gstack/ticket-{number}-impl
+   - From the branch name: gstack/ticket-{number}-feature
    - Use this to update original issue
 
 4. **Run E2E Tests**
@@ -367,7 +350,7 @@ Implementation PR is ready (all checks green, approved)
    - Find associated issue #
    - Post deployment completion comment with full test report
    - Add labels: "deployed", "e2e-tested"
-   - Remove labels: "implementation-in-progress", "impl-pr-created"
+   - Remove labels: "implementation-in-progress", "feature-pr-created"
    - Update any status checks
 
 ### Test Report Format
@@ -414,7 +397,7 @@ Implementation PR is ready (all checks green, approved)
 - [Additional metrics...]
 
 ## Deployment Details
-- **Branch:** gstack/ticket-{number}-impl
+- **Branch:** gstack/ticket-{number}-feature
 - **Commits:** [count]
 - **Files Changed:** [count]
 - **Lines Added/Removed:** [+/-]
@@ -492,7 +475,7 @@ Feature is validated and can be promoted to production.
 3. Name: "Ticket Ready - Merge & Deploy"
 4. Trigger: "Pull request"
    - Types: ready_for_review, review_requested
-   - Labels: impl-pr-created
+   - Labels: feature-pr-created
    - Check conclusions: success
 5. Paste the Automation 3 prompt above
 6. Click Create
@@ -508,7 +491,6 @@ Feature is validated and can be promoted to production.
 - `{query_filter}` → Your issue query (e.g., "is:open label:ready-to-plan")
 - `{speed}` → Max new tickets per day, 1-10 (default 1); each ticket still needs its own approval
 - `{hour_utc}` → Hour in UTC (0-23)
-- `{auto_merge_tests}` → true or false
 - `{auto_merge_enabled}` → true or false
 - `{deployment_config_path}` → Path to your config file
 - `{e2e_test_command}` → Your test command (e.g., "npm run test:e2e")

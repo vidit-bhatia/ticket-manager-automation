@@ -145,6 +145,7 @@ bash stage2-pr-creation.sh
 # 📝 Creating test PR on branch: gstack/ticket-123-test
 # 📋 Test PR Structure:
 #    Branch: gstack/ticket-123-test
+#    Base:   gstack/ticket-123-feature
 #    Files:
 #      - tests/ticket-123.test.ts
 #      - tests/ticket-123-e2e.test.ts
@@ -247,25 +248,13 @@ bash stage3-deploy.sh
 # Full test with actual PR (requires test repo setup)
 
 # Note: This test requires:
-# 1. Working test PR (gstack/ticket-NNN-test)
+# 1. A feature PR (gstack/ticket-NNN-feature) whose test and implementation PRs
+#    are already merged into it; stage 3 rejects any other PR
 # 2. All CI checks passing
 # 3. Code review approvals
 
-# Simulate PR creation
-TEST_BRANCH="gstack/test-pr-999"
-git checkout -b $TEST_BRANCH
-echo "// test" >> README.md
-git add README.md
-git commit -m "Test PR"
-
-PR=$(gh pr create \
-  --repo $TEST_REPO \
-  --title "Test Implementation PR" \
-  --body "Test" \
-  --label "impl-pr-created" \
-  --draft)  # Create as draft
-
-echo "Created PR: $PR"
+# Number of that feature PR
+PR=NNN
 
 # Wait for CI checks
 echo "Waiting for CI checks (this takes ~5 min in real repo)..."

@@ -9,7 +9,7 @@ import { joinSession } from "@github/copilot-sdk/extension";
 import {
   LABELS, PLAN_MARKER, APPROVAL_TEXT, DEFAULT_SPEED, MAX_SPEED, SPEED_TIMEZONE,
   branchName, run, ghJson, resolveConfig, findApproval, evaluateMergeGates, detectSetup,
-  utcDay, ticketsPickedToday, planPick, speedLimitLine,
+  utcDay, ticketsPickedToday, planPick, speedLimitLine, mergedInto, checkTestPhase,
 } from "./lib.mjs";
 
 const TEST_FILE_PATTERN = /(^|\/)(tests?|__tests__|spec|e2e|cypress|playwright)\/|\.(test|spec|e2e)\.[cm]?[jt]sx?$/i;
@@ -48,7 +48,7 @@ async function defaultBranch(repo) {
 }
 
 async function findPrForBranch(repo, head, state = "all") {
-  const prs = await ghJson(["pr", "list", "--repo", repo, "--head", head, "--state", state, "--json", "number,url,state,mergedAt,mergeCommit"]);
+  const prs = await ghJson(["pr", "list", "--repo", repo, "--head", head, "--state", state, "--json", "number,url,state,mergedAt,mergeCommit,baseRefName"]);
   return prs[0] || null;
 }
 
@@ -81,6 +81,23 @@ async function pushAndOpenPr({ repo, workdir, branch, base, title, body }) {
   if (!create.ok) return fail(`gh pr create failed: ${create.stderr.trim()}`);
   const pr = await findPrForBranch(repo, branch, "open");
   return { success: true, pr };
+}
+
+// Create gstack/ticket-N-feature from the default branch if it does not exist yet.
+async function ensureFeatureBranch(workdir, feature, base) {
+  const found = await run("git", ["ls-remote", "--exit-code", "--heads", "origin", feature], { cwd: workdir });
+  if (found.ok) return null;
+  if (found.exitCode !== 2) return `git ls-remote failed: ${found.stderr.trim()}`;
+  const fetched = await run("git", ["fetch", "origin", base], { cwd: workdir });
+  if (!fetched.ok) return `git fetch failed: ${fetched.stderr.trim()}`;
+  const push = await run("git", ["push", "origin", `refs/remotes/origin/${base}:refs/heads/${feature}`], { cwd: workdir });
+  return push.ok ? null : `Could not create ${feature}: ${push.stderr.trim()}`;
+}
+
+async function runTicketTests(workdir, command, expected) {
+  if (!command) return { ok: false, reason: "Pass testCommand: the command that runs this ticket's tests." };
+  const r = await run("sh", ["-c", command], { cwd: workdir, env: { ...process.env, CI: "true" } });
+  return { ...checkTestPhase(expected, r.exitCode), command, exitCode: r.exitCode, output: (r.stdout + r.stderr).slice(-20000) };
 }
 
 // ---------- tools ----------
@@ -156,17 +173,21 @@ async function createTestPr(args) {
     const cfg = resolveConfig(args);
     const approval = await requireApproval(cfg.repo, args.issue);
     if (!approval.approved) return fail(`Blocked: ${approval.reason}`, { gate: "approval" });
-    const base = await defaultBranch(cfg.repo);
+    const base = branchName(args.issue, "feature");
+    const branchError = await ensureFeatureBranch(args.workdir, base, await defaultBranch(cfg.repo));
+    if (branchError) return fail(branchError);
     const branch = branchName(args.issue, "test");
     const info = await inspectBranch(args.workdir, branch, base);
     if (info.error) return fail(info.error);
     const nonTest = info.files.filter((f) => !TEST_FILE_PATTERN.test(f));
     if (nonTest.length) return fail("The test PR may contain only test changes.", { nonTestFiles: nonTest });
-    const body = `Test cases for #${args.issue}.\n\nPlan: ${approval.plan.url}\nApproved by @${approval.approval.author}: ${approval.approval.url}\n\nThe implementation PR is opened only after this PR is merged.`;
+    const red = await runTicketTests(args.workdir, args.testCommand, "red");
+    if (!red.ok) return fail(`Blocked: ${red.reason}`, { gate: "tests-red", tests: red });
+    const body = `Test cases for #${args.issue}.\n\nPlan: ${approval.plan.url}\nApproved by @${approval.approval.author}: ${approval.approval.url}\n\nExpected to fail until the implementation lands: \`${red.command}\` exited ${red.exitCode}.\nThis PR merges into ${base}, not the default branch.`;
     const pr = await pushAndOpenPr({ repo: cfg.repo, workdir: args.workdir, branch, base, title: args.title || `test: cases for #${args.issue}`, body });
     if (!pr.success) return pr;
     await addLabel(cfg.repo, args.issue, LABELS.testPr);
-    return { ...pr, files: info.files, message: "Test PR open. Next: a human reviews and merges it; then create-impl-pr." };
+    return { ...pr, files: info.files, tests: red, message: "Test PR open. Check that the output shows failed assertions for this feature, not a setup error. Next: a human reviews and merges it; then create-impl-pr." };
   } catch (e) { return fail(e.message); }
 }
 
@@ -175,17 +196,42 @@ async function createImplPr(args) {
     const cfg = resolveConfig(args);
     const approval = await requireApproval(cfg.repo, args.issue);
     if (!approval.approved) return fail(`Blocked: ${approval.reason}`, { gate: "approval" });
+    const base = branchName(args.issue, "feature");
     const testPr = await findPrForBranch(cfg.repo, branchName(args.issue, "test"));
-    if (!testPr || !testPr.mergedAt) return fail(`Blocked: the test PR (${branchName(args.issue, "test")}) is not merged yet.`, { gate: "test-pr-merged", testPr });
-    const base = await defaultBranch(cfg.repo);
+    if (!mergedInto(testPr, base)) return fail(`Blocked: the test PR is not merged into ${base} yet.`, { gate: "test-pr-merged", testPr });
     const branch = branchName(args.issue, "impl");
     const info = await inspectBranch(args.workdir, branch, base);
     if (info.error) return fail(info.error);
+    const green = await runTicketTests(args.workdir, args.testCommand, "green");
+    if (!green.ok) return fail(`Blocked: ${green.reason}`, { gate: "tests-green", tests: green });
     const body = `Implements #${args.issue}.\n\nPlan: ${approval.plan.url}\nApproved by @${approval.approval.author}: ${approval.approval.url}\nTests merged in ${testPr.url}`;
     const pr = await pushAndOpenPr({ repo: cfg.repo, workdir: args.workdir, branch, base, title: args.title || `Implement #${args.issue}`, body });
     if (!pr.success) return pr;
     await addLabel(cfg.repo, args.issue, LABELS.implPr);
-    return { ...pr, files: info.files, message: "Implementation PR open. Merge only via merge-and-deploy once reviews and checks pass." };
+    return { ...pr, files: info.files, tests: green, message: "Implementation PR open. Next: a human reviews and merges it into the feature branch; then create-feature-pr." };
+  } catch (e) { return fail(e.message); }
+}
+
+async function createFeaturePr(args) {
+  try {
+    const cfg = resolveConfig(args);
+    const approval = await requireApproval(cfg.repo, args.issue);
+    if (!approval.approved) return fail(`Blocked: ${approval.reason}`, { gate: "approval" });
+    const branch = branchName(args.issue, "feature");
+    const testPr = await findPrForBranch(cfg.repo, branchName(args.issue, "test"));
+    const implPr = await findPrForBranch(cfg.repo, branchName(args.issue, "impl"));
+    if (!mergedInto(testPr, branch)) return fail(`Blocked: the test PR is not merged into ${branch}.`, { gate: "test-pr-merged" });
+    if (!mergedInto(implPr, branch)) return fail(`Blocked: the implementation PR is not merged into ${branch}.`, { gate: "impl-pr-merged" });
+    const base = await defaultBranch(cfg.repo);
+    const info = await inspectBranch(args.workdir, branch, base);
+    if (info.error) return fail(info.error);
+    const green = await runTicketTests(args.workdir, args.testCommand, "green");
+    if (!green.ok) return fail(`Blocked: ${green.reason}`, { gate: "tests-green", tests: green });
+    const body = `Closes #${args.issue}.\n\nPlan: ${approval.plan.url}\nTests: ${testPr.url}\nImplementation: ${implPr.url}\n\n\`${green.command}\` exited 0.`;
+    const pr = await pushAndOpenPr({ repo: cfg.repo, workdir: args.workdir, branch, base, title: args.title || `Ticket #${args.issue}: tests and implementation`, body });
+    if (!pr.success) return pr;
+    await addLabel(cfg.repo, args.issue, LABELS.featurePr);
+    return { ...pr, files: info.files, tests: green, message: "Feature PR open. Merge only via merge-and-deploy once reviews and checks pass." };
   } catch (e) { return fail(e.message); }
 }
 
@@ -194,13 +240,16 @@ async function mergeAndDeploy(args) {
     const cfg = resolveConfig(args);
     const pr = await ghJson(["pr", "view", String(args.pr), "--repo", cfg.repo, "--json",
       "number,url,state,isDraft,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,headRefName,headRefOid,baseRefName"]);
-    const m = pr.headRefName.match(/^gstack\/ticket-(\d+)-impl$/);
-    if (!m) return fail(`PR head ${pr.headRefName} is not an implementation branch (gstack/ticket-N-impl).`);
+    const m = pr.headRefName.match(/^gstack\/ticket-(\d+)-feature$/);
+    if (!m) return fail(`PR head ${pr.headRefName} is not a feature branch (gstack/ticket-N-feature).`);
+    if (pr.baseRefName !== await defaultBranch(cfg.repo)) return fail(`Feature PR targets ${pr.baseRefName}, not the default branch.`);
     const issue = Number(m[1]);
     const approval = await requireApproval(cfg.repo, issue);
     if (!approval.approved) return fail(`Blocked: ${approval.reason}`, { gate: "approval" });
     const testPr = await findPrForBranch(cfg.repo, branchName(issue, "test"));
-    if (!testPr || !testPr.mergedAt) return fail("Blocked: the test PR is not merged.", { gate: "test-pr-merged" });
+    const implPr = await findPrForBranch(cfg.repo, branchName(issue, "impl"));
+    if (!mergedInto(testPr, pr.headRefName)) return fail("Blocked: the test PR is not merged into the feature branch.", { gate: "test-pr-merged" });
+    if (!mergedInto(implPr, pr.headRefName)) return fail("Blocked: the implementation PR is not merged into the feature branch.", { gate: "impl-pr-merged" });
     const gates = evaluateMergeGates(pr);
     if (!gates.ok) return fail("Blocked: merge gates not met.", { gate: "merge", blockers: gates.blockers });
     if (!args.workdir) return fail("Pass workdir (a local checkout) so the deploy setup and tests can be detected and run.");
@@ -243,7 +292,8 @@ async function mergeAndDeploy(args) {
       `- Plan comment: ${approval.plan.url}`,
       `- Human approval: @${approval.approval.author} "${approval.approval.body.trim()}" ${approval.approval.url}`,
       `- Test PR: ${testPr.url} (merged ${testPr.mergedAt})`,
-      `- Implementation PR: ${pr.url}`,
+      `- Implementation PR: ${implPr.url} (merged ${implPr.mergedAt})`,
+      `- Feature PR: ${pr.url}`,
       `- Merge verification: state MERGED, commit ${sha || "unknown"}`,
       `- Deployment: ${deployLine}`,
       `- Tests (${setup.e2e && setup.e2e.isTrueE2E ? "E2E" : "fallback, no E2E script found"}): ${testLine}`,
@@ -263,7 +313,8 @@ async function getStatus(args) {
       const approval = findApproval(await issueComments(cfg.repo, args.issue));
       const testPr = await findPrForBranch(cfg.repo, branchName(args.issue, "test"));
       const implPr = await findPrForBranch(cfg.repo, branchName(args.issue, "impl"));
-      return { success: true, issue, approval, testPr, implPr };
+      const featurePr = await findPrForBranch(cfg.repo, branchName(args.issue, "feature"));
+      return { success: true, issue, approval, testPr, implPr, featurePr };
     }
     const labels = Object.values(LABELS).join(",");
     const issues = await ghJson(["issue", "list", "--repo", cfg.repo, "--search", `label:${labels}`, "--state", "all", "--limit", "50", "--json", "number,title,labels,state"]);
@@ -281,6 +332,7 @@ async function getStatus(args) {
 
 const repo = { type: "string", description: "GitHub repository owner/repo. Defaults to TICKET_MANAGER_REPO." };
 const issue = { type: "number", description: "Issue number" };
+const testCommand = { type: "string", description: "Command that runs this ticket's tests, from the workdir root" };
 const workdir = { type: "string", description: "Absolute path to a local checkout of the repository" };
 
 await joinSession({
@@ -295,12 +347,14 @@ await joinSession({
         speed: { type: "integer", minimum: 1, maximum: MAX_SPEED, description: "Same speed as pick-ticket, so the daily limit is enforced here too." } }, required: ["issue", "plan"] }, handler: postPlan },
     { name: "check-approval", description: `Verify that a human (not a bot) posted a separate comment exactly "${APPROVAL_TEXT}" after the latest plan comment.`,
       parameters: { type: "object", properties: { repo, issue }, required: ["issue"] }, handler: checkApproval },
-    { name: "create-test-pr", description: "After approval, push the committed test-only changes on gstack/ticket-{issue}-test and open the test PR.",
-      parameters: { type: "object", properties: { repo, issue, workdir, title: { type: "string" } }, required: ["issue", "workdir"] }, handler: createTestPr },
-    { name: "create-impl-pr", description: "After the test PR is merged, push gstack/ticket-{issue}-impl and open the implementation PR.",
-      parameters: { type: "object", properties: { repo, issue, workdir, title: { type: "string" } }, required: ["issue", "workdir"] }, handler: createImplPr },
-    { name: "merge-and-deploy", description: "Merge the implementation PR only if approval, test-PR merge, reviews, checks and mergeability all pass. If merging triggers a production deploy, ask the human first and pass confirmProductionDeploy: true. Then run detected tests and post a report.",
-      parameters: { type: "object", properties: { repo, pr: { type: "number", description: "Implementation PR number" }, workdir,
+    { name: "create-test-pr", description: "After approval, push the committed test-only changes on gstack/ticket-{issue}-test and open the test PR into gstack/ticket-{issue}-feature. The tests must fail.",
+      parameters: { type: "object", properties: { repo, issue, workdir, testCommand, title: { type: "string" } }, required: ["issue", "workdir", "testCommand"] }, handler: createTestPr },
+    { name: "create-impl-pr", description: "After the test PR is merged, push gstack/ticket-{issue}-impl and open the implementation PR into gstack/ticket-{issue}-feature. The tests must pass.",
+      parameters: { type: "object", properties: { repo, issue, workdir, testCommand, title: { type: "string" } }, required: ["issue", "workdir", "testCommand"] }, handler: createImplPr },
+    { name: "create-feature-pr", description: "After the test and implementation PRs are merged into the feature branch, open the feature PR into the default branch.",
+      parameters: { type: "object", properties: { repo, issue, workdir, testCommand, title: { type: "string" } }, required: ["issue", "workdir", "testCommand"] }, handler: createFeaturePr },
+    { name: "merge-and-deploy", description: "Merge the feature PR into the default branch only if approval, test-PR and implementation-PR merges, reviews, checks and mergeability all pass. If merging triggers a production deploy, ask the human first and pass confirmProductionDeploy: true. Then run detected tests and post a report.",
+      parameters: { type: "object", properties: { repo, pr: { type: "number", description: "Feature PR number" }, workdir,
         confirmProductionDeploy: { type: "boolean", description: "Set true only after the human explicitly confirmed the production deploy in this conversation" },
         env: { type: "string", enum: ["dev", "staging", "production"] } }, required: ["pr", "workdir"] }, handler: mergeAndDeploy },
     { name: "get-status", description: "Show where tickets are in the workflow, or the full state of one ticket.",

@@ -20,7 +20,7 @@ Daily limit, in UTC calendar days:
 
 An invalid speed (0, negative, non-integer, text, or above 10) is a configuration error: report it and select nothing.
 
-Every selected ticket goes through stages 2 to 7 on its own: its own plan comment, its own separate human approval, and its own PRs. Speed changes only how many tickets enter stage 2 per day.
+Every selected ticket goes through stages 2 to 9 on its own: its own plan comment, its own separate human approval, and its own PRs. Speed changes only how many tickets enter stage 2 per day.
 
 ### 2. Plan
 
@@ -36,23 +36,23 @@ Confirm the author is a human. If author identity cannot be verified, stop. Neve
 
 ### 4. Create feature branch
 
-After exact approval, create `gstack/ticket-{issue}-feature` from `main` and push it to origin. All subsequent PRs for this ticket should target this feature branch.
+After exact approval, create `gstack/ticket-{issue}-feature` from the default branch and push it to origin. The test and implementation PRs for this ticket target this feature branch, never the default branch.
 
-### 5. Test PR
+### 5. Test PR (tests fail)
 
-After exact approval, create `gstack/ticket-{issue}-test`, add test-only changes, open a PR with the gstack `/ship` skill (or `gh pr create`), and report its URL and branch. Do not create or start the implementation PR in this stage.
+Create `gstack/ticket-{issue}-test` from the feature branch and add test-only changes. Run the ticket's tests and record the command, exit code and output. They must fail because the feature is missing; a setup, import or syntax error does not count. Open a PR into the feature branch with the gstack `/ship` skill (or `gh pr create --base`), and report its URL and branch. Do not create or start the implementation PR in this stage.
 
-### 6. Test merge, then implementation PR
+### 6. Test merge, then implementation PR (tests pass)
 
-Wait for the test PR to be merged and verify merge output or merged state. Only then create `gstack/ticket-{issue}-impl` and open its PR with `/ship` (or `gh pr create`). Link it to the merged test PR and approved plan.
+Wait for the test PR to be merged, then verify the merged state and that its base was the feature branch. Only then create `gstack/ticket-{issue}-impl` from the updated feature branch and implement. The same test command must exit 0, without weakening, skipping or deleting tests. Open the PR into the feature branch with `/ship` (or `gh pr create --base`). Link it to the merged test PR and approved plan.
 
-### 7. PR from Feature to Main
+### 7. Feature PR to the default branch
 
-After the implementation PR is merged into the feature branch, create a PR from the feature branch to `main`. Wait for it to be merged before moving the ticket to done status.
+Verify that the implementation PR is merged and that its base was the feature branch. Update the feature branch, rerun the tests, and open a PR from the feature branch to the default branch with `Closes #{issue}`. No other PR of the ticket may target the default branch.
 
 ### 8. Merge and deploy
 
-Stop if the implementation PR is not mergeable, required checks are pending/failing, required approvals are missing, or conflicts exist.
+Stop if the feature PR is not mergeable, required checks are pending/failing, required approvals are missing, or conflicts exist. If the merge triggers a production deploy, get human confirmation first.
 
 Resolve conflicts only safely with exact commands and rerun tests. Otherwise report the blocker and stop.
 
@@ -67,9 +67,12 @@ Capture merge command/API call, exit status, merge SHA when returned, and deleti
 - Ticket:
 - Plan comment:
 - Human approval:
-- Test PR:
-- Test PR merged:
-- Implementation PR:
+- Feature branch:
+- Test PR (base, merged):
+- Failing test run (command, exit code):
+- Implementation PR (base, merged):
+- Passing test run (command, exit code):
+- Feature PR:
 - Merge verification:
 - Deployment config:
 - Dev E2E command (and how it was detected):

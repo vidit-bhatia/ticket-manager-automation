@@ -50,6 +50,23 @@ test("merge gates", () => {
   assert.equal(L.evaluateMergeGates({ ...good, statusCheckRollup: [{ name: "ci", status: "COMPLETED", conclusion: "FAILURE" }] }).ok, false);
 });
 
+test("feature branch: PRs count only when merged into the feature branch", () => {
+  const feature = L.branchName(7, "feature");
+  assert.equal(feature, "gstack/ticket-7-feature");
+  assert.equal(L.mergedInto({ mergedAt: "x", baseRefName: feature }, feature), true);
+  assert.equal(L.mergedInto({ mergedAt: "x", baseRefName: "main" }, feature), false);
+  assert.equal(L.mergedInto({ mergedAt: null, baseRefName: feature }, feature), false);
+  assert.equal(L.mergedInto(null, feature), false);
+});
+
+test("test phases: red must fail, green must pass", () => {
+  assert.equal(L.checkTestPhase("red", 1).ok, true);
+  assert.equal(L.checkTestPhase("red", 0).ok, false);
+  assert.equal(L.checkTestPhase("red", 127).ok, false);
+  assert.equal(L.checkTestPhase("green", 0).ok, true);
+  assert.equal(L.checkTestPhase("green", 1).ok, false);
+});
+
 test("config: no default repo", () => {
   assert.throws(() => L.resolveConfig({}, {}), /Repository not configured/);
   assert.equal(L.resolveConfig({}, { TICKET_MANAGER_REPO: "a/b" }).query, L.DEFAULT_QUERY);
@@ -96,7 +113,7 @@ test("parity: Claude SKILL.md states the same rules as the Copilot extension", (
   const skill = readFileSync(new URL("../skills/ticket-manager/SKILL.md", import.meta.url), "utf8");
   assert.ok(skill.includes(`exactly \`${L.APPROVAL_TEXT}\``), "approval text");
   assert.ok(skill.includes(L.DEFAULT_QUERY), "default query");
-  assert.ok(skill.includes("gstack/ticket-{issue}-test") && skill.includes("gstack/ticket-{issue}-impl"), "branch names");
+  assert.ok(skill.includes("gstack/ticket-{issue}-test") && skill.includes("gstack/ticket-{issue}-impl") && skill.includes("gstack/ticket-{issue}-feature"), "branch names");
   assert.equal(L.branchName(7, "test"), "gstack/ticket-7-test");
   for (const s of L.E2E_SCRIPT_PRIORITY) assert.ok(skill.includes(`\`${s}\``), `e2e script ${s}`);
   for (const f of ["firebase.json", "vercel.json", "fly.toml", "config/deployment.*"]) assert.ok(skill.includes(f), `deploy file ${f}`);
@@ -109,7 +126,7 @@ test("parity: every workflow tool is registered in the Copilot extension", () =>
   const ext = readFileSync(new URL("../.github/extensions/ticket-manager-automation/extension.mjs", import.meta.url), "utf8");
   const registered = [...ext.matchAll(/\{ name: "([a-z-]+)"/g)].map((m) => m[1]).sort();
   assert.deepEqual(registered, [
-    "check-approval", "create-impl-pr", "create-test-pr", "get-status",
+    "check-approval", "create-feature-pr", "create-impl-pr", "create-test-pr", "get-status",
     "get-ticket-context", "merge-and-deploy", "pick-ticket", "post-plan",
   ]);
 });
