@@ -45,10 +45,12 @@ No PR creation occurs until the exact comment is found below the final plan. Wor
 1. One ticket selected.
 2. Plan posted.
 3. Literal human approval.
-4. Test-case PR created.
-5. Test PR merged.
-6. Implementation PR created.
-7. Implementation PR merged.
-8. Deployment config updated.
-9. Dev E2E run.
-10. Evidence report published.
+4. Feature branch created.
+5. Test PR opened into the feature branch; its tests fail.
+6. Test PR merged.
+7. Implementation PR opened into the feature branch; the same tests pass.
+8. Implementation PR merged.
+9. Feature PR opened into the default branch and merged.
+10. Deployment config updated.
+11. Dev E2E run.
+12. Evidence report published.

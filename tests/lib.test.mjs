@@ -50,6 +50,23 @@ test("merge gates", () => {
   assert.equal(L.evaluateMergeGates({ ...good, statusCheckRollup: [{ name: "ci", status: "COMPLETED", conclusion: "FAILURE" }] }).ok, false);
 });
 
+test("feature branch: PRs count only when merged into the feature branch", () => {
+  const feature = L.branchName(7, "feature");
+  assert.equal(feature, "gstack/ticket-7-feature");
+  assert.equal(L.mergedInto({ mergedAt: "x", baseRefName: feature }, feature), true);
+  assert.equal(L.mergedInto({ mergedAt: "x", baseRefName: "main" }, feature), false);
+  assert.equal(L.mergedInto({ mergedAt: null, baseRefName: feature }, feature), false);
+  assert.equal(L.mergedInto(null, feature), false);
+});
+
+test("test phases: red must fail, green must pass", () => {
+  assert.equal(L.checkTestPhase("red", 1).ok, true);
+  assert.equal(L.checkTestPhase("red", 0).ok, false);
+  assert.equal(L.checkTestPhase("red", 127).ok, false);
+  assert.equal(L.checkTestPhase("green", 0).ok, true);
+  assert.equal(L.checkTestPhase("green", 1).ok, false);
+});
+
 test("config: no default repo", () => {
   assert.throws(() => L.resolveConfig({}, {}), /Repository not configured/);
   assert.equal(L.resolveConfig({}, { TICKET_MANAGER_REPO: "a/b" }).query, L.DEFAULT_QUERY);
@@ -96,7 +113,7 @@ test("parity: Claude SKILL.md states the same rules as the Copilot extension", (
   const skill = readFileSync(new URL("../skills/ticket-manager/SKILL.md", import.meta.url), "utf8");
   assert.ok(skill.includes(`exactly \`${L.APPROVAL_TEXT}\``), "approval text");
   assert.ok(skill.includes(L.DEFAULT_QUERY), "default query");
-  assert.ok(skill.includes("gstack/ticket-{issue}-test") && skill.includes("gstack/ticket-{issue}-impl"), "branch names");
+  assert.ok(skill.includes("gstack/ticket-{issue}-test") && skill.includes("gstack/ticket-{issue}-impl") && skill.includes("gstack/ticket-{issue}-feature"), "branch names");
   assert.equal(L.branchName(7, "test"), "gstack/ticket-7-test");
   for (const s of L.E2E_SCRIPT_PRIORITY) assert.ok(skill.includes(`\`${s}\``), `e2e script ${s}`);
   for (const f of ["firebase.json", "vercel.json", "fly.toml", "config/deployment.*"]) assert.ok(skill.includes(f), `deploy file ${f}`);
@@ -105,13 +122,13 @@ test("parity: Claude SKILL.md states the same rules as the Copilot extension", (
   assert.ok(skill.includes("skipped: no deploy config detected"), "deploy skip wording");
 });
 
-test("parity: manifest.json matches the extension's tools and labels", () => {
-  const manifest = JSON.parse(readFileSync(new URL("../manifest.json", import.meta.url), "utf8"));
+test("parity: every workflow tool is registered in the Copilot extension", () => {
   const ext = readFileSync(new URL("../.github/extensions/ticket-manager-automation/extension.mjs", import.meta.url), "utf8");
   const registered = [...ext.matchAll(/\{ name: "([a-z-]+)"/g)].map((m) => m[1]).sort();
-  assert.deepEqual(manifest.tools.map((t) => t.name).sort(), registered);
-  assert.deepEqual(Object.keys(manifest.labels).sort(), Object.values(L.LABELS).sort());
-  assert.equal(manifest.configuration.repository.default, "");
+  assert.deepEqual(registered, [
+    "check-approval", "create-feature-pr", "create-impl-pr", "create-test-pr", "get-status",
+    "get-ticket-context", "merge-and-deploy", "pick-ticket", "post-plan",
+  ]);
 });
 
 test("parity: leadership-work Claude and Copilot skills share stages and rules", () => {
@@ -226,19 +243,15 @@ test("speed: tickets picked today are counted by awaiting label events on the UT
   assert.equal(L.SPEED_TIMEZONE, "UTC");
 });
 
-test("parity: speed setting matches across the Claude skill, Copilot extension and manifest", () => {
+test("parity: speed setting matches across the Claude skill and Copilot extension", () => {
   const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
   const skill = read("../skills/ticket-manager/SKILL.md");
   const workflow = read("../skills/ticket-manager/references/workflow.md");
   const lib = read("../.github/extensions/ticket-manager-automation/lib.mjs");
   const ext = read("../.github/extensions/ticket-manager-automation/extension.mjs");
-  const manifest = JSON.parse(read("../manifest.json"));
   assert.ok(skill.includes(`\`TICKET_MANAGER_SPEED\`: maximum number of new tickets one run picks up per day (default \`${L.DEFAULT_SPEED}\`, maximum \`${L.MAX_SPEED}\`)`), "skill config line");
   assert.ok(lib.includes("env.TICKET_MANAGER_SPEED"), "Copilot reads TICKET_MANAGER_SPEED");
-  assert.ok(/speed:\s*\{ type: "integer"/.test(ext), "pick-ticket has a speed parameter");
-  assert.deepEqual(
-    { type: manifest.configuration.speed.type, default: manifest.configuration.speed.default, minimum: manifest.configuration.speed.minimum, maximum: manifest.configuration.speed.maximum },
-    { type: "integer", default: L.DEFAULT_SPEED, minimum: 1, maximum: L.MAX_SPEED });
+  assert.ok(/speed:\s*\{ type: "integer", minimum: 1, maximum: MAX_SPEED/.test(ext), "pick-ticket has a bounded speed parameter");
   for (const doc of [skill, workflow]) {
     assert.ok(doc.includes("UTC"), "UTC day");
     assert.ok(doc.includes("daily speed limit reached (N/N)"), "limit wording");

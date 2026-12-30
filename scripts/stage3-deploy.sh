@@ -2,7 +2,7 @@
 
 ##############################################################################
 # STAGE 3: Merge, Deploy & E2E Testing Automation
-# Trigger: When implementation PR has passing checks and approvals
+# Trigger: When the feature PR has passing checks and approvals
 # Purpose: Merge PR, run E2E tests, deploy, and report
 ##############################################################################
 
@@ -46,15 +46,23 @@ if [ "$PR_CHECKS" -gt 0 ]; then
     exit 0
 fi
 
-# Step 3: Extract issue number from PR (gstack/ticket-NNN-impl format)
-ISSUE_NUMBER=$(echo "$PR_NUMBER" | grep -oE '[0-9]+' | head -1)
-if [ -z "$ISSUE_NUMBER" ]; then
-    # Try to get it from PR title
-    ISSUE_NUMBER=$(gh pr view "$PR_NUMBER" \
-        --repo "$OWNER/$REPO" \
-        --json title \
-        --jq '.title | match("[0-9]+") | .string' | head -1)
+# Step 3: Only a ticket feature branch (gstack/ticket-NNN-feature) may be merged
+HEAD_BRANCH=$(gh pr view "$PR_NUMBER" --repo "$OWNER/$REPO" --json headRefName --jq '.headRefName')
+if [[ ! "$HEAD_BRANCH" =~ ^gstack/ticket-([0-9]+)-feature$ ]]; then
+    echo "❌ PR head is $HEAD_BRANCH, expected gstack/ticket-NNN-feature"
+    exit 1
 fi
+ISSUE_NUMBER="${BASH_REMATCH[1]}"
+
+for KIND in test impl; do
+    MERGED=$(gh pr list --repo "$OWNER/$REPO" --state merged \
+        --head "gstack/ticket-${ISSUE_NUMBER}-${KIND}" --base "$HEAD_BRANCH" \
+        --json number --jq 'length')
+    if [ "$MERGED" -eq 0 ]; then
+        echo "❌ The $KIND PR is not merged into $HEAD_BRANCH"
+        exit 1
+    fi
+done
 
 echo "📌 Associated Issue: #$ISSUE_NUMBER"
 echo ""
@@ -126,8 +134,8 @@ DEPLOYMENT_COMMENT=$(cat <<EOF
 
 **Verified Stages:**
 1. Human plan approval verified
-2. Test PR and implementation PR merge states verified
-3. Implementation merge command completed
+2. PR comes from the ticket feature branch; test and implementation PRs were merged into it
+3. Feature PR merge command completed
 4. Dev E2E command exited 0
 
 **Ticket Status:** Dev E2E verified for $E2E_ENVIRONMENT

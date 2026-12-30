@@ -91,7 +91,9 @@ Use the ticket-manager project skill. Pick one ticket and post only the implemen
 
 - The final plan must be above a separate human comment whose exact trimmed body is `approved`.
 - The test-case PR is created only after exact human approval.
-- The implementation PR is created only after the test PR merge is verified.
+- The test and implementation PRs target the feature branch `gstack/ticket-{issue}-feature`, never the default branch.
+- The implementation PR is created only after the test PR merge is verified. The tests fail before it and pass with it.
+- The feature PR to the default branch is created only after the implementation PR merge is verified.
 - Merge and deploy operations require explicit verification of approvals, checks, mergeability, and command/API output.
 - gstack is used for PR and branch stack work.
 - Conflict resolution is explicit; unresolved conflicts are reported as blockers.

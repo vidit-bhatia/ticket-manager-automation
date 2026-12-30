@@ -21,10 +21,11 @@ export const LABELS = {
   approved: "plan-approved",
   testPr: "test-pr-created",
   implPr: "impl-pr-created",
+  featurePr: "feature-pr-created",
   deployed: "deployed",
 };
 // Issues carrying any of these are already in flight and are not picked again.
-export const IN_FLIGHT_LABELS = [LABELS.awaiting, LABELS.approved, LABELS.testPr, LABELS.implPr, LABELS.deployed];
+export const IN_FLIGHT_LABELS = [LABELS.awaiting, LABELS.approved, LABELS.testPr, LABELS.implPr, LABELS.featurePr, LABELS.deployed];
 export const E2E_SCRIPT_PRIORITY = ["test:e2e", "e2e", "test:integration", "test"];
 export const DEPLOY_CONFIG_FILES = [
   "app.yaml", "cloudbuild.yaml", "firebase.json", "vercel.json", "fly.toml", "Dockerfile",
@@ -33,8 +34,22 @@ export const DEPLOY_CONFIG_FILES = [
 ];
 
 export function branchName(issue, kind) {
-  if (!["test", "impl"].includes(kind)) throw new Error(`unknown branch kind: ${kind}`);
+  if (!["feature", "test", "impl"].includes(kind)) throw new Error(`unknown branch kind: ${kind}`);
   return `gstack/ticket-${issue}-${kind}`;
+}
+
+// True only when the PR was merged into the expected branch.
+export function mergedInto(pr, base) {
+  return Boolean(pr && pr.mergedAt && pr.baseRefName === base);
+}
+
+// expected: "red" (tests must fail) or "green" (tests must pass).
+// Exit 126/127 means the command could not run, so it never counts as red.
+export function checkTestPhase(expected, exitCode) {
+  if (exitCode === 126 || exitCode === 127) return { ok: false, reason: `Test command could not run (exit ${exitCode}).` };
+  if (expected === "red" && exitCode === 0) return { ok: false, reason: "Tests already pass without the implementation, so they do not prove the feature." };
+  if (expected === "green" && exitCode !== 0) return { ok: false, reason: `Tests still fail (exit ${exitCode}).` };
+  return { ok: true };
 }
 
 // ---------- process helpers (no shell: arguments are never interpolated) ----------

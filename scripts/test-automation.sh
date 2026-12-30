@@ -41,7 +41,7 @@ for f in scripts/*.sh; do
 done
 
 # 5. JSON files parse.
-for f in package.json manifest.json; do
+for f in package.json; do
   if node -e "JSON.parse(require('fs').readFileSync('$f','utf8'))"; then
     pass "$f is valid JSON"
   else
@@ -69,11 +69,6 @@ if bash scripts/changelog-section.sh "$pkg_version" >/dev/null 2>&1; then
   pass "CHANGELOG.md has entries for $pkg_version"
 else
   fail "CHANGELOG.md has no section for package.json version $pkg_version"
-fi
-if [[ "$(node -p "require('./manifest.json').version")" == "$pkg_version" ]]; then
-  pass "manifest.json version matches package.json ($pkg_version)"
-else
-  fail "manifest.json version does not match package.json ($pkg_version)"
 fi
 
 # 8. The package script builds a ZIP with the expected layout.

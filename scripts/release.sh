@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prepare a release commit: bump the version in package.json and manifest.json,
+# Prepare a release commit: bump the version in package.json,
 # move the CHANGELOG "Unreleased" entries into a new dated section, and commit
 # "Release vX.Y.Z". It does not tag or push; it prints the commands for that.
 # Usage: scripts/release.sh X.Y.Z
@@ -45,7 +45,7 @@ fi
 node - "$VERSION" <<'JS'
 const fs = require("fs");
 const version = process.argv[2];
-for (const f of ["package.json", "manifest.json"]) {
+for (const f of ["package.json"]) {
   const j = JSON.parse(fs.readFileSync(f, "utf8"));
   j.version = version;
   fs.writeFileSync(f, JSON.stringify(j, null, 2) + "\n");
@@ -66,7 +66,7 @@ mv CHANGELOG.md.tmp CHANGELOG.md
 
 npm test >/dev/null || { echo "npm test failed; release commit not created." >&2; exit 1; }
 
-git add package.json manifest.json CHANGELOG.md
+git add package.json CHANGELOG.md
 git commit -q -m "Release $TAG"
 
 BRANCH="$(git rev-parse --abbrev-ref HEAD)"

@@ -36,6 +36,7 @@ LABELS=(
     "plan-approved:Plan has been approved by user"
     "test-pr-created:Test PR created"
     "impl-pr-created:Implementation PR created"
+    "feature-pr-created:Feature PR to the default branch created"
     "implementation-in-progress:Implementation is in progress"
     "e2e-testing:E2E tests are running"
     "deployed:Successfully deployed to dev"
@@ -98,7 +99,6 @@ cat > "$CONFIG_DIR/stage2-config.sh" <<EOF
 
 export OWNER="$OWNER"
 export REPO="$REPO"
-export AUTO_MERGE_TESTS="false"
 export DEPLOYMENT_CONFIG_PATH="config/deployment.yaml"
 
 # Triggered when issue receives "approved" comment
@@ -117,7 +117,7 @@ export AUTO_MERGE_ENABLED="true"
 export E2E_TEST_COMMAND="npm run test:e2e"
 export E2E_ENVIRONMENT="dev"
 
-# Triggered when implementation PR is ready to merge
+# Triggered when the feature PR is ready to merge
 EOF
 chmod +x "$CONFIG_DIR/stage3-config.sh"
 echo "   ✅ Created: $CONFIG_DIR/stage3-config.sh"
@@ -178,9 +178,9 @@ This issue will be processed through all 3 automation stages.
 ## Expected Workflow
 1. Stage 1: Plan generated
 2. User approves plan
-3. Stage 2: Test & Implementation PRs created
-4. Tests are run and must pass
-5. PRs are merged
+3. Stage 2: Test PR (failing tests), then implementation PR (passing tests), merged into the feature branch
+4. Feature PR to the default branch opened
+5. Feature PR is merged
 6. Stage 3: E2E tests run and deployed
 
 ## Notes
